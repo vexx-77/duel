@@ -4,7 +4,9 @@ import itertools
 import logging
 import os
 import random
+import re
 import time
+import unicodedata
 from contextlib import suppress
 from dataclasses import dataclass, field
 
@@ -15,25 +17,16 @@ from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Filter
-from aiogram.types import (BotCommand, BotCommandScopeAllGroupChats, BotCommandScopeChat, CallbackQuery,
-                           ChatAdministratorRights, ChatMemberUpdated, InlineKeyboardButton as Btn,
-                           InlineKeyboardMarkup, Message)
+from aiogram.types import (BotCommand, BotCommandScopeAllGroupChats, BotCommandScopeAllPrivateChats,
+                           CallbackQuery, ChatAdministratorRights, ChatMemberUpdated,
+                           InlineKeyboardButton as Btn, InlineKeyboardMarkup, Message)
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(BASE_DIR, "data")
 os.makedirs(DATA_DIR, exist_ok=True)
 load_dotenv(os.path.join(BASE_DIR, ".env"))
 
-
-def _int(v):
-    try:
-        return int(str(v).replace(" ", "").strip())
-    except (TypeError, ValueError):
-        return 0
-
-
 TOKEN = (os.getenv("token") or "").strip()
-ALLOWED_GROUP = _int(os.getenv("allowed_group"))
 
 
 def _del_time():
@@ -50,7 +43,7 @@ def cap(sec):
     return min(sec, DEL_TIME) if DEL_TIME else 0
 
 
-DB_PATH = os.path.join(DATA_DIR, "game.db")
+GLOBAL_DB = os.path.join(DATA_DIR, "global.db")
 START_COINS = 500
 START_RATING = 1000
 DELETE_COMMANDS = True
@@ -58,16 +51,19 @@ INFO_TTL = DEL_TIME
 ERR_TTL = cap(8)
 CANCEL_TTL = cap(15)
 RESULT_TTL = DEL_TIME
-LOSS_CD = 60
-DICE_ANIM = 4
 CHALLENGE_TIMEOUT = 90
 TURN_TIMEOUT = 30
+LOSS_CD = 60
+DICE_ANIM = 4
 DAILY_CD = 24 * 3600
 WORK_CD = 3600
 ELO_K = 32
 FLOOD_DELAY = 1.0
 PAIR_LIMIT = 3
 STREAK_BONUS_CAP = 300
+UNAME_CHECK = 6 * 3600
+NAME_MAX = 20
+TOP_SIZE = 10
 
 DUEL_FIRST_SHOT = 5
 DUEL_CHANCE = 10
@@ -78,6 +74,8 @@ RR_CHAMBERS = 6
 RR_SPINS = 1
 
 DIV = "┄┄┄┄┄┄┄┄┄┄┄┄┄┄"
+ANON = "Анонимный стрелок."
+GROUPS = ("group", "supergroup")
 
 RANKS = [(1500, "👑 Легенда"), (1300, "💎 Мастер"), (1150, "🔥 Ветеран"),
          (1000, "🎯 Стрелок"), (0, "🌱 Новичок")]
@@ -104,106 +102,196 @@ GAMES = {
     "dice": ("🎲", "КУБИК"),
 }
 STAT_COLS = {"duel": ("wins", "losses"), "rr": ("rr_wins", "rr_losses"), "dice": ("dice_wins", "dice_losses")}
+STATS = ("wins", "losses", "rr_wins", "rr_losses", "dice_wins", "dice_losses", "won", "lost")
 DICE_FAIR = "🛡 Кубик бросает сам Telegram — бот не может подкрутить результат."
-
 NOT_YOURS = "Это не твоя кнопка"
 
 bot = None
+BOT_USERNAME = ""
 r = Router()
 
+_KEEP = {"️", "︎", "⃣", "‍"}
 
-class DB:
-    c: aiosqlite.Connection
+
+def clean_name(s):
+    s = unicodedata.normalize("NFC", s or "")
+    out, mark = [], False
+    for ch in s:
+        if ch in _KEEP:
+            out.append(ch)
+            continue
+        cat = unicodedata.category(ch)
+        if cat in ("Mn", "Me"):
+            if not mark:
+                out.append(ch)
+            mark = True
+            continue
+        mark = False
+        if cat in ("Cc", "Cf", "Co", "Cs"):
+            continue
+        out.append(ch)
+    s = re.sub(r"\s+", " ", "".join(out)).strip() or "Без имени"
+    return s if len(s) <= NAME_MAX else s[:NAME_MAX - 1] + "…"
+
+
+def stat_sql():
+    return ", ".join(f"{c} INTEGER DEFAULT 0" for c in STATS)
+
+
+class Store:
+    def __init__(self):
+        self.g = None
+        self.chats = {}
+        self._open_lock = asyncio.Lock()
 
     async def open(self):
-        self.c = await aiosqlite.connect(DB_PATH)
-        self.c.row_factory = aiosqlite.Row
-        await self.c.executescript(f"""
+        self.g = await aiosqlite.connect(GLOBAL_DB)
+        self.g.row_factory = aiosqlite.Row
+        await self.g.executescript(f"""
         CREATE TABLE IF NOT EXISTS users(
-            id INTEGER PRIMARY KEY, name TEXT, username TEXT,
+            id INTEGER PRIMARY KEY, name TEXT, uname TEXT DEFAULT '', unames TEXT DEFAULT '',
             coins INTEGER DEFAULT {START_COINS}, rating INTEGER DEFAULT {START_RATING},
-            wins INTEGER DEFAULT 0, losses INTEGER DEFAULT 0,
             streak INTEGER DEFAULT 0, best_streak INTEGER DEFAULT 0,
-            won INTEGER DEFAULT 0, lost INTEGER DEFAULT 0,
-            last_daily REAL DEFAULT 0, last_work REAL DEFAULT 0);
+            last_daily REAL DEFAULT 0, last_work REAL DEFAULT 0,
+            hide_link INTEGER DEFAULT 0, anon INTEGER DEFAULT 0, {stat_sql()});
         CREATE TABLE IF NOT EXISTS pairs(a INTEGER, b INTEGER, ts REAL);
-        CREATE TABLE IF NOT EXISTS escrow(duel INTEGER PRIMARY KEY, a INTEGER, b INTEGER, stake INTEGER);
+        CREATE TABLE IF NOT EXISTS escrow(game INTEGER PRIMARY KEY, a INTEGER, b INTEGER, stake INTEGER);
         """)
-        async with self.c.execute("PRAGMA table_info(users)") as cur:
-            cols = {row["name"] for row in await cur.fetchall()}
-        for col in ("rr_wins", "rr_losses", "dice_wins", "dice_losses"):
-            if col not in cols:
-                await self.c.execute(f"ALTER TABLE users ADD COLUMN {col} INTEGER DEFAULT 0")
-        await self.c.commit()
+        await self.g.commit()
 
-    async def touch(self, u):
-        await self.c.execute(
-            "INSERT INTO users(id,name,username) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE "
-            "SET name=excluded.name, username=excluded.username",
-            (u.id, u.full_name[:64], (u.username or "").lower()))
-        await self.c.commit()
+    async def chat(self, chat_id):
+        c = self.chats.get(chat_id)
+        if c:
+            return c
+        async with self._open_lock:
+            if chat_id not in self.chats:
+                c = await aiosqlite.connect(os.path.join(DATA_DIR, f"chat_{chat_id}.db"))
+                c.row_factory = aiosqlite.Row
+                await c.execute(f"CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, "
+                                f"rating INTEGER DEFAULT {START_RATING}, {stat_sql()})")
+                await c.commit()
+                self.chats[chat_id] = c
+        return self.chats[chat_id]
+
+    async def close(self):
+        for c in [self.g, *self.chats.values()]:
+            with suppress(Exception):
+                await c.close()
 
     async def get(self, uid):
-        async with self.c.execute("SELECT * FROM users WHERE id=?", (uid,)) as cur:
+        async with self.g.execute("SELECT * FROM users WHERE id=?", (uid,)) as cur:
             row = await cur.fetchone()
         return dict(row) if row else None
+
+    async def touch(self, u):
+        name = clean_name(u.full_name)
+        cur_un = (u.username or "").lower()
+        row = await self.get(u.id)
+        if not row:
+            await self.g.execute("INSERT INTO users(id,name,uname,unames) VALUES(?,?,?,?)",
+                                 (u.id, name, cur_un, cur_un))
+            await self.g.commit()
+            return
+        upd = {}
+        if row["name"] != name:
+            upd["name"] = name
+        known = {x for x in (row["unames"] or "").split(",") if x}
+        if cur_un != row["uname"] and not (cur_un and cur_un in known):
+            upd["uname"] = cur_un
+            upd["unames"] = cur_un
+            _uname_checked.pop(u.id, None)
+        if upd:
+            await self.set(u.id, **upd)
 
     async def by_username(self, un):
-        async with self.c.execute("SELECT * FROM users WHERE username=?", (un.lower(),)) as cur:
+        un = un.lower()
+        async with self.g.execute("SELECT * FROM users WHERE uname=? OR ','||unames||',' LIKE ?",
+                                  (un, f"%,{un},%")) as cur:
             row = await cur.fetchone()
         return dict(row) if row else None
-
-    async def add(self, uid, n):
-        await self.c.execute("UPDATE users SET coins=coins+? WHERE id=?", (n, uid))
-        await self.c.commit()
-
-    async def spend(self, uid, n) -> bool:
-        cur = await self.c.execute(
-            "UPDATE users SET coins=coins-? WHERE id=? AND coins>=?", (n, uid, n))
-        await self.c.commit()
-        return cur.rowcount > 0
 
     async def set(self, uid, **kw):
         cols = ",".join(f"{k}=?" for k in kw)
-        await self.c.execute(f"UPDATE users SET {cols} WHERE id=?", (*kw.values(), uid))
-        await self.c.commit()
+        await self.g.execute(f"UPDATE users SET {cols} WHERE id=?", (*kw.values(), uid))
+        await self.g.commit()
 
-    async def top(self, col, n=10):
-        async with self.c.execute(
-                f"SELECT id,name,{col} AS v FROM users ORDER BY {col} DESC LIMIT ?", (n,)) as cur:
-            return [dict(x) for x in await cur.fetchall()]
+    async def add(self, uid, n):
+        await self.g.execute("UPDATE users SET coins=coins+? WHERE id=?", (n, uid))
+        await self.g.commit()
+
+    async def spend(self, uid, n) -> bool:
+        cur = await self.g.execute("UPDATE users SET coins=coins-? WHERE id=? AND coins>=?", (n, uid, n))
+        await self.g.commit()
+        return cur.rowcount > 0
+
+    async def cget(self, chat_id, uid):
+        c = await self.chat(chat_id)
+        await c.execute("INSERT OR IGNORE INTO users(id) VALUES(?)", (uid,))
+        await c.commit()
+        async with c.execute("SELECT * FROM users WHERE id=?", (uid,)) as cur:
+            return dict(await cur.fetchone())
+
+    async def cset(self, chat_id, uid, **kw):
+        c = await self.chat(chat_id)
+        cols = ",".join(f"{k}=?" for k in kw)
+        await c.execute(f"UPDATE users SET {cols} WHERE id=?", (*kw.values(), uid))
+        await c.commit()
+
+    async def ranking(self, chat_id, col):
+        if chat_id is None:
+            async with self.g.execute(f"SELECT id, {col} AS v FROM users ORDER BY v DESC, id") as cur:
+                return [(x["id"], x["v"]) for x in await cur.fetchall()]
+        c = await self.chat(chat_id)
+        if col == "rating":
+            async with c.execute("SELECT id, rating AS v FROM users ORDER BY v DESC, id") as cur:
+                return [(x["id"], x["v"]) for x in await cur.fetchall()]
+        async with c.execute("SELECT id FROM users") as cur:
+            ids = [x["id"] for x in await cur.fetchall()]
+        if not ids:
+            return []
+        q = ",".join("?" * len(ids))
+        async with self.g.execute(f"SELECT id, coins AS v FROM users WHERE id IN ({q}) ORDER BY v DESC, id",
+                                  ids) as cur:
+            return [(x["id"], x["v"]) for x in await cur.fetchall()]
+
+    async def users(self, ids):
+        if not ids:
+            return {}
+        q = ",".join("?" * len(ids))
+        async with self.g.execute(f"SELECT * FROM users WHERE id IN ({q})", ids) as cur:
+            return {x["id"]: dict(x) for x in await cur.fetchall()}
 
     async def pair_count(self, a, b):
         a, b = sorted((a, b))
-        await self.c.execute("DELETE FROM pairs WHERE ts<?", (time.time() - 86400,))
-        async with self.c.execute("SELECT COUNT(*) FROM pairs WHERE a=? AND b=?", (a, b)) as cur:
+        await self.g.execute("DELETE FROM pairs WHERE ts<?", (time.time() - 86400,))
+        async with self.g.execute("SELECT COUNT(*) FROM pairs WHERE a=? AND b=?", (a, b)) as cur:
             return (await cur.fetchone())[0]
 
     async def pair_add(self, a, b):
         a, b = sorted((a, b))
-        await self.c.execute("INSERT INTO pairs VALUES(?,?,?)", (a, b, time.time()))
-        await self.c.commit()
+        await self.g.execute("INSERT INTO pairs VALUES(?,?,?)", (a, b, time.time()))
+        await self.g.commit()
 
-    async def escrow_add(self, did, a, b, stake):
-        await self.c.execute("INSERT OR REPLACE INTO escrow VALUES(?,?,?,?)", (did, a, b, stake))
-        await self.c.commit()
+    async def escrow_add(self, gid, a, b, stake):
+        await self.g.execute("INSERT OR REPLACE INTO escrow VALUES(?,?,?,?)", (gid, a, b, stake))
+        await self.g.commit()
 
-    async def escrow_del(self, did):
-        await self.c.execute("DELETE FROM escrow WHERE duel=?", (did,))
-        await self.c.commit()
+    async def escrow_del(self, gid):
+        await self.g.execute("DELETE FROM escrow WHERE game=?", (gid,))
+        await self.g.commit()
 
     async def escrow_refund_all(self):
-        async with self.c.execute("SELECT * FROM escrow") as cur:
+        async with self.g.execute("SELECT * FROM escrow") as cur:
             rows = await cur.fetchall()
         for row in rows:
-            await self.c.execute("UPDATE users SET coins=coins+? WHERE id IN (?,?)",
+            await self.g.execute("UPDATE users SET coins=coins+? WHERE id IN (?,?)",
                                  (row["stake"], row["a"], row["b"]))
-        await self.c.execute("DELETE FROM escrow")
-        await self.c.commit()
-        return len(rows)
+        await self.g.execute("DELETE FROM escrow")
+        await self.g.commit()
 
 
-db = DB()
+db = Store()
+_uname_checked: dict[int, float] = {}
 
 _tasks = set()
 
@@ -222,9 +310,32 @@ async def _del(chat, mid, delay):
         await bot.delete_message(chat, mid)
 
 
-def autodel(msg, delay):
-    if msg and delay:
-        bg(_del(msg.chat.id, msg.message_id, delay))
+_timers = {}
+
+
+async def _timed_del(chat, mid, delay):
+    await asyncio.sleep(delay)
+    _timers.pop((chat, mid), None)
+    with suppress(Exception):
+        await bot.delete_message(chat, mid)
+
+
+def unschedule(chat, mid):
+    old = _timers.pop((chat, mid), None)
+    if old:
+        old[0].cancel()
+
+
+def schedule(chat, mid, delay):
+    unschedule(chat, mid)
+    if delay:
+        _timers[(chat, mid)] = (bg(_timed_del(chat, mid, delay)), delay)
+
+
+def bump(chat, mid):
+    v = _timers.get((chat, mid))
+    if v:
+        schedule(chat, mid, v[1])
 
 
 def mention(uid, name):
@@ -232,7 +343,17 @@ def mention(uid, name):
 
 
 def me(u):
-    return mention(u.id, u.full_name)
+    return mention(u.id, clean_name(u.full_name))
+
+
+def public_name(row):
+    if row.get("anon"):
+        return f"<i>{ANON}</i>"
+    name = html.escape(row.get("name") or "?")
+    if row.get("hide_link"):
+        return name
+    url = f"https://t.me/{row['uname']}" if row.get("uname") else f"tg://user?id={row['id']}"
+    return f'<a href="{url}">{name}</a>'
 
 
 def fmt(n):
@@ -251,6 +372,10 @@ def left(s):
 
 def winrate(w, l):
     return f"{round(w / (w + l) * 100)}%" if w + l else "—"
+
+
+def is_private(chat):
+    return chat.type == "private"
 
 
 def th(m: Message):
@@ -273,16 +398,19 @@ def parse_amount(tok, balance):
     return int(t) if t.isdigit() else None
 
 
-async def say(m: Message, text, ttl=INFO_TTL, markup=None):
-    if DELETE_COMMANDS:
+async def say(m: Message, text, ttl=None, markup=None):
+    private = is_private(m.chat)
+    if DELETE_COMMANDS and not private:
         bg(_del(m.chat.id, m.message_id, 0))
     s = await bot.send_message(m.chat.id, text, reply_markup=markup, message_thread_id=th(m))
-    autodel(s, ttl)
+    if not private:
+        schedule(s.chat.id, s.message_id, INFO_TTL if ttl is None else ttl)
     return s
 
 
-async def err(m, text):
-    return await say(m, f"⚠️ {me(m.from_user)}, {text}", ttl=ERR_TTL)
+async def err(m, text, markup=None):
+    prefix = "⚠️ " if is_private(m.chat) else f"⚠️ {me(m.from_user)}, "
+    return await say(m, prefix + text, ttl=ERR_TTL, markup=markup)
 
 
 _last_cmd = {}
@@ -311,35 +439,6 @@ class Cmd(Filter):
         return {"args": parts[1:]}
 
 
-_seen = {}
-LOCKED = True
-_lock_warned = 0.0
-LOCK_TEXT = (f"🔒 <b>Игра на паузе</b>\n{DIV}\n"
-             "Мне нужны права админа с галочкой <b>«Удаление сообщений»</b> — "
-             "без неё я не смогу держать чат в чистоте.")
-
-
-def has_delete_right(member) -> bool:
-    return member.status == "administrator" and bool(getattr(member, "can_delete_messages", False))
-
-
-async def refresh_lock():
-    global LOCKED
-    try:
-        LOCKED = not has_delete_right(await bot.get_chat_member(ALLOWED_GROUP, bot.id))
-    except Exception as e:
-        logging.error("Не смог проверить права в группе: %s", e)
-        LOCKED = True
-    return LOCKED
-
-
-async def nope(chat_id):
-    with suppress(Exception):
-        await bot.send_message(chat_id, "Nope")
-    with suppress(Exception):
-        await bot.leave_chat(chat_id)
-
-
 def is_cmd(text):
     if not text:
         return False
@@ -349,51 +448,95 @@ def is_cmd(text):
     return w.split("@")[0] in ALL_CMDS
 
 
+LOCK: dict[int, bool] = {}
+_lock_warned: dict[int, float] = {}
+LOCK_TEXT = (f"🔒 <b>Игра на паузе</b>\n{DIV}\n"
+             "Мне нужны права админа с галочкой <b>«Удаление сообщений»</b> — "
+             "без неё я не смогу держать чат в чистоте.")
+
+
+def has_delete_right(member) -> bool:
+    return member.status == "administrator" and bool(getattr(member, "can_delete_messages", False))
+
+
+async def locked(chat_id):
+    if chat_id not in LOCK:
+        try:
+            LOCK[chat_id] = not has_delete_right(await bot.get_chat_member(chat_id, bot.id))
+        except Exception as e:
+            logging.error("Не смог проверить права в чате %s: %s", chat_id, e)
+            return True
+    return LOCK[chat_id]
+
+
+async def check_usernames(uid):
+    _uname_checked[uid] = time.time()
+    try:
+        ch = await bot.get_chat(uid)
+    except Exception:
+        return
+    active = [x.lower() for x in (getattr(ch, "active_usernames", None) or [])]
+    if ch.username and ch.username.lower() not in active:
+        active.insert(0, ch.username.lower())
+    row = await db.get(uid)
+    if not row:
+        return
+    upd = {"unames": ",".join(active)}
+    if row["uname"] not in active:
+        upd["uname"] = active[0] if active else ""
+    await db.set(uid, **upd)
+
+
+_seen = {}
+
+
 class Gate(BaseMiddleware):
     async def __call__(self, handler, event, data):
-        global _lock_warned
-        chat = event.message.chat if isinstance(event, CallbackQuery) and event.message else getattr(event, "chat", None)
-        if not chat or chat.id != ALLOWED_GROUP:
-            if isinstance(event, CallbackQuery):
-                with suppress(Exception):
-                    await event.answer()
-            elif chat and chat.type in ("group", "supergroup"):
-                await nope(chat.id)
+        msg = event.message if isinstance(event, CallbackQuery) else event
+        chat = msg.chat if msg else None
+        if not chat or chat.type == "channel":
             return
         u = event.from_user
         if not u or u.is_bot:
             return
-        if LOCKED:
+        if chat.type in GROUPS and await locked(chat.id):
             if isinstance(event, CallbackQuery):
                 with suppress(Exception):
                     await event.answer("🔒 Игра на паузе: нет права удалять сообщения", show_alert=True)
-            elif is_cmd(event.text) and time.time() - _lock_warned > 60:
-                _lock_warned = time.time()
+            elif is_cmd(event.text) and time.time() - _lock_warned.get(chat.id, 0) > 60:
+                _lock_warned[chat.id] = time.time()
                 with suppress(Exception):
                     await bot.send_message(chat.id, LOCK_TEXT, message_thread_id=th(event))
             return
-        key = (u.full_name, u.username)
+        if isinstance(event, CallbackQuery) and msg:
+            bump(chat.id, msg.message_id)
+        key = (u.full_name, u.username, chat.id)
         if _seen.get(u.id, (None, 0))[0] != key or time.time() - _seen[u.id][1] > 600:
             await db.touch(u)
+            if chat.type in GROUPS:
+                await db.cget(chat.id, u.id)
             _seen[u.id] = (key, time.time())
+        if time.time() - _uname_checked.get(u.id, 0) > UNAME_CHECK:
+            _uname_checked[u.id] = time.time()
+            bg(check_usernames(u.id))
         return await handler(event, data)
 
 
 @r.my_chat_member()
 async def on_my_member(e: ChatMemberUpdated):
-    global LOCKED
-    if e.chat.type not in ("group", "supergroup"):
+    if e.chat.type not in GROUPS:
         return
     if e.new_chat_member.status not in ("member", "administrator", "restricted"):
+        LOCK.pop(e.chat.id, None)
         return
-    if e.chat.id != ALLOWED_GROUP:
-        return await nope(e.chat.id)
-    was = LOCKED
-    LOCKED = not has_delete_right(e.new_chat_member)
-    if LOCKED and (not was or e.old_chat_member.status in ("left", "kicked")):
+    was = LOCK.get(e.chat.id, True)
+    now = not has_delete_right(e.new_chat_member)
+    LOCK[e.chat.id] = now
+    joined = e.old_chat_member.status in ("left", "kicked")
+    if now and (joined or not was):
         with suppress(Exception):
             await bot.send_message(e.chat.id, LOCK_TEXT)
-    elif was and not LOCKED:
+    elif not now and (was or joined):
         with suppress(Exception):
             await bot.send_message(e.chat.id, f"🔓 <b>Всё готово, можно играть</b>\n{DIV}\nМеню — /help")
 
@@ -442,8 +585,8 @@ class Game:
 
 
 GAMES_LIVE: dict[int, Game] = {}
-LAST_LOSS: dict[int, float] = {}
 BUSY: dict[int, int] = {}
+LAST_LOSS: dict[int, float] = {}
 SEQ = itertools.count(1)
 
 
@@ -573,8 +716,7 @@ async def close_simple(g: Game, text, ttl=None):
     drop_dice(g)
     with suppress(TelegramBadRequest):
         await bot.edit_message_text(f"{g.title()}\n{DIV}\n{text}", chat_id=g.chat, message_id=g.msg)
-    if ttl:
-        bg(_del(g.chat, g.msg, ttl))
+    schedule(g.chat, g.msg, ttl)
 
 
 def arm(g: Game):
@@ -589,9 +731,18 @@ async def _timeout(g: Game, ver, sec):
             return
         if g.state == "wait":
             await close_simple(g, "⌛ Никто не принял вызов.")
-        elif g.state == "fight":
+        elif g.state == "fight" and g.kind != "dice":
             u = g.turn
             await finish(g, g.other(u), u, f"⌛ {g.m(u)} не успел сходить — техническое поражение.")
+
+
+def elo(wr, lr):
+    return max(1, round(ELO_K * (1 - 1 / (1 + 10 ** ((lr - wr) / 400)))))
+
+
+def delta_text(dc, dg, sign):
+    s = f"{sign}{dc} ⭐"
+    return s if dc == dg else f"{s} · 🌍 {sign}{dg}"
 
 
 async def finish(g: Game, w, l, why):
@@ -599,22 +750,25 @@ async def finish(g: Game, w, l, why):
     g.ver += 1
     g.log.append(why)
     LAST_LOSS[l] = time.time()
-    W, L = await db.get(w), await db.get(l)
+    Wg, Lg = await db.get(w), await db.get(l)
+    Wc, Lc = await db.cget(g.chat, w), await db.cget(g.chat, l)
     ranked = await db.pair_count(w, l) < PAIR_LIMIT
     await db.pair_add(w, l)
-    ea = 1 / (1 + 10 ** ((L["rating"] - W["rating"]) / 400))
-    delta = max(1, round(ELO_K * (1 - ea))) if ranked else 0
-    st = W["streak"] + 1 if ranked else W["streak"]
+    dg = elo(Wg["rating"], Lg["rating"]) if ranked else 0
+    dc = elo(Wc["rating"], Lc["rating"]) if ranked else 0
+    st = Wg["streak"] + 1 if ranked else Wg["streak"]
     pot = g.stake * 2
     wcol, lcol = STAT_COLS[g.kind]
     await db.add(w, pot)
-    await db.set(w, rating=W["rating"] + delta, streak=st, best_streak=max(st, W["best_streak"]),
-                 won=W["won"] + g.stake, **{wcol: W[wcol] + 1})
-    await db.set(l, rating=max(0, L["rating"] - delta), streak=0 if ranked else L["streak"],
-                 lost=L["lost"] + g.stake, **{lcol: L[lcol] + 1})
+    await db.set(w, rating=Wg["rating"] + dg, streak=st, best_streak=max(st, Wg["best_streak"]),
+                 won=Wg["won"] + g.stake, **{wcol: Wg[wcol] + 1})
+    await db.set(l, rating=max(0, Lg["rating"] - dg), streak=0 if ranked else Lg["streak"],
+                 lost=Lg["lost"] + g.stake, **{lcol: Lg[lcol] + 1})
+    await db.cset(g.chat, w, rating=Wc["rating"] + dc, won=Wc["won"] + g.stake, **{wcol: Wc[wcol] + 1})
+    await db.cset(g.chat, l, rating=max(0, Lc["rating"] - dc), lost=Lc["lost"] + g.stake, **{lcol: Lc[lcol] + 1})
     money = f" · +{fmt(pot)} 💰" if pot else ""
-    g.result = [f"🏆 <b>Победа:</b> {g.m(w)}", f"     +{delta} ⭐{money}",
-                f"💀 <b>Поражение:</b> {g.m(l)}", f"     −{delta} ⭐ · отдых {LOSS_CD} сек"]
+    g.result = [f"🏆 <b>Победа:</b> {g.m(w)}", f"     {delta_text(dc, dg, '+')}{money}",
+                f"💀 <b>Поражение:</b> {g.m(l)}", f"     {delta_text(dc, dg, '−')} · отдых {LOSS_CD} сек"]
     if not ranked:
         g.result.append(f"ℹ️ Эта пара сегодня уже сыграла {PAIR_LIMIT} раза — рейтинг не меняется")
     elif st % 3 == 0:
@@ -625,8 +779,7 @@ async def finish(g: Game, w, l, why):
     release(g)
     drop_dice(g, 2)
     await redraw(g)
-    if RESULT_TTL:
-        bg(_del(g.chat, g.msg, RESULT_TTL))
+    schedule(g.chat, g.msg, RESULT_TTL)
 
 
 def loss_wait(uid):
@@ -673,7 +826,17 @@ async def dice_flow(g: Game):
                 await close_simple(g, "⚠️ Telegram не дал бросить кубик. Игра отменена, ставки возвращены.")
 
 
+def add_to_group_kb():
+    if not BOT_USERNAME:
+        return None
+    return kb([Btn(text="➕ Добавить в группу", url=f"https://t.me/{BOT_USERNAME}?startgroup=true")])
+
+
 async def challenge(m: Message, args: list, kind: str):
+    if is_private(m.chat):
+        return await say(m, f"🎮 <b>Игры работают только в группах</b>\n{DIV}\n"
+                            "Добавь меня в чат с друзьями — и вызывай их на дуэль.",
+                         markup=add_to_group_kb())
     u = m.from_user
     if u.id in BUSY:
         return await err(m, "ты уже в игре — доиграй сначала.")
@@ -683,7 +846,7 @@ async def challenge(m: Message, args: list, kind: str):
     tid = tname = None
     rep = m.reply_to_message
     if rep and rep.from_user and not rep.from_user.is_bot and not rep.forum_topic_created:
-        tid, tname = rep.from_user.id, rep.from_user.full_name
+        tid, tname = rep.from_user.id, clean_name(rep.from_user.full_name)
         await db.touch(rep.from_user)
     stake = 0
     cmd = {"duel": "дуэль", "rr": "рулетка", "dice": "кубик"}[kind]
@@ -709,8 +872,8 @@ async def challenge(m: Message, args: list, kind: str):
         t = await db.get(tid)
         if t and t["coins"] < stake:
             return await err(m, f"у {mention(tid, tname)} только {fmt(t['coins'])} 💰")
-    g = Game(id=next(SEQ), kind=kind, chat=m.chat.id, a=u.id, an=u.full_name, b=tid, bn=tname, stake=stake,
-             thread=th(m))
+    g = Game(id=next(SEQ), kind=kind, chat=m.chat.id, a=u.id, an=clean_name(u.full_name), b=tid, bn=tname,
+             stake=stake, thread=th(m))
     GAMES_LIVE[g.id] = g
     BUSY[u.id] = g.id
     s = await say(m, game_text(g), ttl=0, markup=game_kb(g))
@@ -753,7 +916,8 @@ async def game_cb(c: CallbackQuery):
                 return await c.answer("Сейчас ход соперника", show_alert=True)
             if g.kind == "duel":
                 return await on_duel(c, g, act, c.from_user.id)
-            return await on_rr(c, g, act, c.from_user.id)
+            if g.kind == "rr":
+                return await on_rr(c, g, act, c.from_user.id)
     await c.answer()
 
 
@@ -784,10 +948,11 @@ async def on_wait(c: CallbackQuery, g: Game, act, user):
     if not await db.spend(u, g.stake):
         await db.add(g.a, g.stake)
         return await c.answer(f"Для игры нужно {fmt(g.stake)} 💰", show_alert=True)
-    g.b, g.bn = u, user.full_name
+    g.b, g.bn = u, clean_name(user.full_name)
     BUSY[u] = g.id
     await db.escrow_add(g.id, g.a, g.b, g.stake)
-    g.ra, g.rb = (await db.get(g.a))["rating"], (await db.get(g.b))["rating"]
+    g.ra = (await db.cget(g.chat, g.a))["rating"]
+    g.rb = (await db.cget(g.chat, g.b))["rating"]
     g.turn = random.choice([g.a, g.b])
     g.state = "fight"
     if g.kind == "rr":
@@ -868,35 +1033,56 @@ async def on_rr(c: CallbackQuery, g: Game, act, u):
     await c.answer("Щёлк. Живой.")
 
 
+def pair_line(label, local, glob, private):
+    if private or local == glob:
+        return f"{label}: {glob}"
+    return f"{label}: {local} · 🌍 {glob}"
+
+
+def wl(row, w, l):
+    return f"{row[w]}–{row[l]} ({winrate(row[w], row[l])})"
+
+
 @r.message(Cmd("профиль", "проф", "стата", "profile", "me"))
 async def profile(m: Message, args: list):
+    private = is_private(m.chat)
     rep = m.reply_to_message
-    u = rep.from_user if rep and rep.from_user and not rep.from_user.is_bot and not rep.forum_topic_created else m.from_user
+    u = rep.from_user if (not private and rep and rep.from_user and not rep.from_user.is_bot
+                          and not rep.forum_topic_created) else m.from_user
     await db.touch(u)
-    p = await db.get(u.id)
+    pg = await db.get(u.id)
+    pc = pg if private else await db.cget(m.chat.id, u.id)
     status = "\n⚔️ <i>сейчас в игре</i>" if u.id in BUSY else ""
-    await say(m,
-              f"👤 <b>{me(u)}</b>\n{rank(p['rating'])}{status}\n{DIV}\n"
-              f"⭐ Рейтинг: <b>{p['rating']}</b>\n"
-              f"💰 Монеты: <b>{fmt(p['coins'])}</b>\n"
-              f"🔥 Серия: {p['streak']} · лучшая {p['best_streak']}\n{DIV}\n"
-              f"🎯 Дуэли: {p['wins']}–{p['losses']} · {winrate(p['wins'], p['losses'])}\n"
-              f"🔫 Рулетка: {p['rr_wins']}–{p['rr_losses']} · {winrate(p['rr_wins'], p['rr_losses'])}\n"
-              f"🎲 Кубик: {p['dice_wins']}–{p['dice_losses']} · {winrate(p['dice_wins'], p['dice_losses'])}\n"
-              f"📊 Ставки: +{fmt(p['won'])} / −{fmt(p['lost'])}",
-              markup=kb([close_btn(m.from_user.id)]))
+    lines = [f"👤 <b>{me(u)}</b>", f"{rank(pc['rating'])}{status}", DIV,
+             pair_line("⭐ Рейтинг", f"<b>{pc['rating']}</b>", f"<b>{pg['rating']}</b>", private),
+             f"💰 Монеты: <b>{fmt(pg['coins'])}</b>",
+             f"🔥 Серия: {pg['streak']} · лучшая {pg['best_streak']}", DIV]
+    for label, (w, l) in (("🎯 Дуэли", STAT_COLS["duel"]), ("🔫 Рулетка", STAT_COLS["rr"]),
+                          ("🎲 Кубик", STAT_COLS["dice"])):
+        lines.append(pair_line(label, wl(pc, w, l), wl(pg, w, l), private))
+    lines.append(pair_line("📊 Ставки", f"+{fmt(pc['won'])} / −{fmt(pc['lost'])}",
+                           f"+{fmt(pg['won'])} / −{fmt(pg['lost'])}", private))
+    if not private:
+        lines.append(f"<i>🌍 — по всем чатам</i>")
+    await say(m, "\n".join(lines), markup=kb([close_btn(m.from_user.id)]))
 
 
-async def top_text(col):
-    rows = await db.top(col)
-    title = "⭐ <b>ТОП ПО РЕЙТИНГУ</b>" if col == "rating" else "💰 <b>ТОП ПО МОНЕТАМ</b>"
+async def top_text(chat_id, col, uid):
+    rows = await db.ranking(chat_id, col)
+    where = "🌍 ГЛОБАЛЬНЫЙ ТОП" if chat_id is None else "🏆 ТОП ЧАТА"
+    what = "по рейтингу ⭐" if col == "rating" else "по монетам 💰"
+    lines = [f"<b>{where}</b> · {what}", DIV]
+    head = rows[:TOP_SIZE]
+    info = await db.users([i for i, _ in head])
     med = ["🥇", "🥈", "🥉"]
-    lines = [title, DIV]
-    for i, x in enumerate(rows):
-        pos = med[i] if i < 3 else f"<code>{i + 1:>2}</code>"
-        lines.append(f"{pos} {html.escape(x['name'] or '?')} — <b>{fmt(x['v'])}</b>")
+    for n, (i, v) in enumerate(head):
+        pos = med[n] if n < 3 else f"<code>{n + 1:>2}.</code>"
+        lines.append(f"{pos} {public_name(info.get(i, {'id': i, 'name': '?'}))} — <b>{fmt(v)}</b>")
     if not rows:
         lines.append("<i>пока пусто</i>")
+    lines.append("")
+    place = next((n + 1 for n, (i, _) in enumerate(rows) if i == uid), None)
+    lines.append(f"📍 Ты на <b>{place}</b> месте из {len(rows)}" if place else "📍 Тебя пока нет в этом топе")
     return "\n".join(lines)
 
 
@@ -909,7 +1095,8 @@ def top_kb(col, owner):
 @r.message(Cmd("топ", "top", "рейтинг"))
 async def top(m: Message, args: list):
     col = "coins" if args and args[0].lower() in ("богачей", "денег", "монет", "деньги", "coins") else "rating"
-    await say(m, await top_text(col), markup=top_kb(col, m.from_user.id))
+    chat_id = None if is_private(m.chat) else m.chat.id
+    await say(m, await top_text(chat_id, col, m.from_user.id), markup=top_kb(col, m.from_user.id))
 
 
 @r.callback_query(F.data.startswith("top:"))
@@ -917,8 +1104,9 @@ async def top_cb(c: CallbackQuery):
     _, col, owner = c.data.split(":")
     if c.from_user.id != int(owner):
         return await c.answer(NOT_YOURS, show_alert=True)
+    chat_id = None if is_private(c.message.chat) else c.message.chat.id
     with suppress(TelegramBadRequest):
-        await c.message.edit_text(await top_text(col), reply_markup=top_kb(col, owner))
+        await c.message.edit_text(await top_text(chat_id, col, c.from_user.id), reply_markup=top_kb(col, owner))
     await c.answer()
 
 
@@ -926,6 +1114,7 @@ async def top_cb(c: CallbackQuery):
 async def close_cb(c: CallbackQuery):
     if c.from_user.id != int(c.data.split(":")[1]):
         return await c.answer(NOT_YOURS, show_alert=True)
+    unschedule(c.message.chat.id, c.message.message_id)
     with suppress(TelegramBadRequest):
         await c.message.delete()
     await c.answer()
@@ -956,6 +1145,57 @@ async def work(m: Message, args: list):
     await say(m, f"🛠 {me(m.from_user)} {job} · <b>+{amt}</b> 💰")
 
 
+def onoff(v):
+    return "✅ вкл" if v else "❌ выкл"
+
+
+def settings_text(row):
+    return (f"⚙️ <b>НАСТРОЙКИ</b>\n{DIV}\n"
+            f"Так тебя видят в топах:\n{public_name(row)}\n{DIV}\n"
+            f"🔗 Ссылка на профиль: {onoff(not row['hide_link'])}\n"
+            f"🕶 Анонимность: {onoff(row['anon'])}\n\n"
+            f"<i>Анонимность заменяет ник на «{ANON}» без ссылки.</i>")
+
+
+def settings_kb(row, owner):
+    return kb([Btn(text=("🔗 Убрать ссылку" if not row["hide_link"] else "🔗 Вернуть ссылку"),
+                   callback_data=f"s:link:{owner}")],
+              [Btn(text=("🕶 Стать анонимом" if not row["anon"] else "🕶 Показывать ник"),
+                   callback_data=f"s:anon:{owner}")],
+              [close_btn(owner)])
+
+
+async def open_settings(m: Message):
+    if not is_private(m.chat):
+        markup = kb([Btn(text="⚙️ Открыть в личке", url=f"https://t.me/{BOT_USERNAME}?start=settings")]) \
+            if BOT_USERNAME else None
+        return await err(m, "настройки открываются в личке со мной.", markup=markup)
+    row = await db.get(m.from_user.id)
+    await say(m, settings_text(row), markup=settings_kb(row, m.from_user.id))
+
+
+@r.message(Cmd("настройки", "settings", "приватность"))
+async def settings_cmd(m: Message, args: list):
+    await open_settings(m)
+
+
+@r.callback_query(F.data.startswith("s:"))
+async def settings_cb(c: CallbackQuery):
+    _, what, owner = c.data.split(":")
+    uid = c.from_user.id
+    if uid != int(owner):
+        return await c.answer(NOT_YOURS, show_alert=True)
+    row = await db.get(uid)
+    if what == "link":
+        await db.set(uid, hide_link=0 if row["hide_link"] else 1)
+    elif what == "anon":
+        await db.set(uid, anon=0 if row["anon"] else 1)
+    row = await db.get(uid)
+    with suppress(TelegramBadRequest):
+        await c.message.edit_text(settings_text(row), reply_markup=settings_kb(row, owner))
+    await c.answer("Сохранено")
+
+
 HELP = {
     "main": f"""🎰 <b>ИГРОВОЙ КЛУБ</b>
 {DIV}
@@ -967,6 +1207,15 @@ HELP = {
 🎁 <code>бонус</code> · 🛠 <code>работа</code>
 
 Выбери раздел ниже 👇""",
+    "pm": f"""🎰 <b>ИГРОВОЙ КЛУБ</b>
+{DIV}
+Играть можно только в группах — добавь меня в чат с друзьями.
+
+Здесь, в личке:
+👤 <code>профиль</code> — статистика по всем чатам
+🌍 <code>топ</code> — глобальный топ
+🎁 <code>бонус</code> · 🛠 <code>работа</code>
+⚙️ <code>настройки</code> — как тебя видят в топах""",
     "duel": f"""🎯 <b>ДУЭЛЬ</b>
 {DIV}
 <code>дуэль 100</code> — ответом на сообщение
@@ -1000,6 +1249,8 @@ HELP = {
 {DIV}
 🎁 <code>бонус</code> — 250–500 💰 раз в сутки
 🛠 <code>работа</code> — 30–200 💰 раз в час
+Монеты общие для всех чатов. Рейтинг свой в каждом чате, плюс общий 🌍.
+Топ в группе — по этому чату, глобальный топ — в личке со мной.
 Победитель забирает весь банк и ⭐ рейтинг (ELO).
 Каждые 3 победы подряд — бонус до {STREAK_BONUS_CAP} 💰.
 Одна пара влияет на рейтинг до {PAIR_LIMIT} раз в сутки.
@@ -1010,17 +1261,27 @@ HELP = {
 }
 
 
-def help_kb(sec, owner):
+def help_kb(sec, owner, private):
     def b(key, text):
         return Btn(text=("● " if sec == key else "") + text, callback_data=f"h:{key}:{owner}")
-    return kb([b("duel", "🎯 Дуэль"), b("rr", "🔫 Рулетка"), b("dice", "🎲 Кубик")],
-              [b("eco", "💰 Монеты"), b("main", "🏠 Меню")],
-              [close_btn(owner)])
+    home = "pm" if private else "main"
+    rows = [[b("duel", "🎯 Дуэль"), b("rr", "🔫 Рулетка"), b("dice", "🎲 Кубик")],
+            [b("eco", "💰 Монеты"), b(home, "🏠 Меню")]]
+    if private:
+        rows.append([Btn(text="⚙️ Настройки", callback_data=f"s:open:{owner}")])
+        if BOT_USERNAME:
+            rows.append([Btn(text="➕ Добавить в группу", url=f"https://t.me/{BOT_USERNAME}?startgroup=true")])
+    rows.append([close_btn(owner)])
+    return kb(*rows)
 
 
 @r.message(Cmd("помощь", "help", "start", "команды", "меню", "игра"))
 async def help_cmd(m: Message, args: list):
-    await say(m, HELP["main"], markup=help_kb("main", m.from_user.id))
+    private = is_private(m.chat)
+    if private and args and args[0] == "settings":
+        return await open_settings(m)
+    sec = "pm" if private else "main"
+    await say(m, HELP[sec], markup=help_kb(sec, m.from_user.id, private))
 
 
 @r.callback_query(F.data.startswith("h:"))
@@ -1028,13 +1289,13 @@ async def help_cb(c: CallbackQuery):
     _, sec, owner = c.data.split(":")
     if c.from_user.id != int(owner):
         return await c.answer(NOT_YOURS, show_alert=True)
+    private = is_private(c.message.chat)
     with suppress(TelegramBadRequest):
-        await c.message.edit_text(HELP.get(sec, HELP["main"]), reply_markup=help_kb(sec, owner))
+        await c.message.edit_text(HELP.get(sec, HELP["main"]), reply_markup=help_kb(sec, owner, private))
     await c.answer()
 
 
 async def cancel_all(text):
-    n = 0
     for g in list(GAMES_LIVE.values()):
         async with g.lock:
             if g.state == "fight":
@@ -1043,8 +1304,6 @@ async def cancel_all(text):
                 await db.escrow_del(g.id)
             if g.state != "done":
                 await close_simple(g, text)
-                n += 1
-    return n
 
 
 async def shutdown():
@@ -1054,18 +1313,17 @@ async def shutdown():
         await db.escrow_refund_all()
     for t in list(_tasks):
         t.cancel()
-    with suppress(Exception):
-        await db.c.close()
+    await db.close()
     if bot:
         with suppress(Exception):
             await bot.session.close()
 
 
 async def main():
-    global bot
+    global bot, BOT_USERNAME
     logging.basicConfig(level=logging.ERROR, format="%(asctime)s %(levelname)s %(message)s")
-    if not TOKEN or not ALLOWED_GROUP:
-        raise SystemExit("Заполни token и allowed_group в .env")
+    if not TOKEN:
+        raise SystemExit("Заполни token в .env")
     await db.open()
     await db.escrow_refund_all()
     bot = Bot(TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML, link_preview_is_disabled=True))
@@ -1074,17 +1332,22 @@ async def main():
     dp.callback_query.outer_middleware(Gate())
     dp.include_router(r)
     try:
-        cmds = [
-            BotCommand(command="duel", description="🎯 Дуэль (ответом, можно со ставкой)"),
-            BotCommand(command="roulette", description="🔫 Русская рулетка"),
-            BotCommand(command="dice", description="🎲 Кубик"),
+        BOT_USERNAME = (await bot.get_me()).username or ""
+        common = [
             BotCommand(command="profile", description="👤 Профиль"),
             BotCommand(command="top", description="🏆 Топ"),
             BotCommand(command="bonus", description="🎁 Ежедневный бонус"),
             BotCommand(command="work", description="🛠 Работа"),
             BotCommand(command="help", description="📖 Меню и правила"),
         ]
-        for scope in (BotCommandScopeAllGroupChats(), BotCommandScopeChat(chat_id=ALLOWED_GROUP)):
+        group = [
+            BotCommand(command="duel", description="🎯 Дуэль (ответом, можно со ставкой)"),
+            BotCommand(command="roulette", description="🔫 Русская рулетка"),
+            BotCommand(command="dice", description="🎲 Кубик"),
+            *common,
+        ]
+        private = [*common, BotCommand(command="settings", description="⚙️ Настройки топа")]
+        for scope, cmds in ((BotCommandScopeAllGroupChats(), group), (BotCommandScopeAllPrivateChats(), private)):
             try:
                 await bot.set_my_commands(cmds, scope=scope)
             except Exception as e:
@@ -1093,7 +1356,6 @@ async def main():
             flags = {k: False for k, f in ChatAdministratorRights.model_fields.items() if f.is_required()}
             flags["can_delete_messages"] = True
             await bot.set_my_default_administrator_rights(ChatAdministratorRights(**flags))
-        await refresh_lock()
         await bot.delete_webhook(drop_pending_updates=True)
         print("Бот запущен. Ctrl+C — остановить.")
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
