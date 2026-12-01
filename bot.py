@@ -21,6 +21,7 @@ from aiogram.enums import ParseMode
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Filter
 from aiogram.types import (BotCommand, BotCommandScopeAllGroupChats, BotCommandScopeChat, CallbackQuery,
+                           ChatAdministratorRights,
                            ChatMemberUpdated, InlineKeyboardButton as Btn,
                            InlineKeyboardMarkup, Message)
 
@@ -254,6 +255,7 @@ async def err(m, text):
 
 
 _last_cmd = {}
+ALL_CMDS = set()
 
 
 class Cmd(Filter):
@@ -261,6 +263,7 @@ class Cmd(Filter):
 
     def __init__(self, *names):
         self.names = set(names)
+        ALL_CMDS.update(names)
 
     async def __call__(self, m: Message):
         if not m.text or not m.from_user:
@@ -281,20 +284,65 @@ class Cmd(Filter):
 
 # ───────── доступ только из одной группы ─────────
 _seen = {}
+LOCKED = True               # пока у бота нет права удалять сообщения — игра заблокирована
+_lock_warned = 0.0
+LOCK_TEXT = ("🔒 <b>Бот заблокирован</b>\n"
+             "Сделай меня админом с правом <b>удалять сообщения</b> — без него я не смогу держать чат чистым.")
+
+
+def has_delete_right(member) -> bool:
+    return member.status == "administrator" and bool(getattr(member, "can_delete_messages", False))
+
+
+async def refresh_lock():
+    global LOCKED
+    try:
+        LOCKED = not has_delete_right(await bot.get_chat_member(ALLOWED_GROUP, bot.id))
+    except Exception as e:
+        logging.error("Не смог проверить права в группе: %s", e)
+        LOCKED = True
+    return LOCKED
+
+
+async def nope(chat_id, title=None):
+    logging.warning("Чужой чат %s (%s) — Nope и выхожу", chat_id, title)
+    with suppress(Exception):
+        await bot.send_message(chat_id, "Nope")
+    with suppress(Exception):
+        await bot.leave_chat(chat_id)
+
+
+def is_cmd(text):
+    if not text:
+        return False
+    w = text.split()[0].lower()
+    if w[0] in "/!.":
+        w = w[1:]
+    return w.split("@")[0] in ALL_CMDS
 
 
 class Gate(BaseMiddleware):
     async def __call__(self, handler, event, data):
+        global _lock_warned
         chat = event.message.chat if isinstance(event, CallbackQuery) and event.message else getattr(event, "chat", None)
         if not chat or chat.id != ALLOWED_GROUP:
             if isinstance(event, CallbackQuery):
                 with suppress(Exception):
                     await event.answer()
-            elif chat and chat.type != "private":
-                logging.warning("Сообщение из чужого чата %s (%s) — игнор", chat.id, chat.title)
+            elif chat and chat.type in ("group", "supergroup"):
+                await nope(chat.id, chat.title)
             return
         u = event.from_user
         if not u or u.is_bot:
+            return
+        if LOCKED:
+            if isinstance(event, CallbackQuery):
+                with suppress(Exception):
+                    await event.answer("🔒 Бот заблокирован: нет права удалять сообщения", show_alert=True)
+            elif is_cmd(event.text) and time.time() - _lock_warned > 60:
+                _lock_warned = time.time()
+                with suppress(Exception):
+                    await bot.send_message(chat.id, LOCK_TEXT, message_thread_id=th(event))
             return
         key = (u.full_name, u.username)
         if _seen.get(u.id, (None, 0))[0] != key or time.time() - _seen[u.id][1] > 600:
@@ -304,12 +352,23 @@ class Gate(BaseMiddleware):
 
 
 @r.my_chat_member()
-async def on_added(e: ChatMemberUpdated):
-    if e.chat.type in ("group", "supergroup") and e.chat.id != ALLOWED_GROUP \
-            and e.new_chat_member.status in ("member", "administrator"):
-        logging.warning("Добавили в чат %s (%s) — это не allowed_group, выхожу", e.chat.id, e.chat.title)
+async def on_my_member(e: ChatMemberUpdated):
+    global LOCKED
+    if e.chat.type not in ("group", "supergroup"):
+        return
+    st = e.new_chat_member.status
+    if st not in ("member", "administrator", "restricted"):
+        return
+    if e.chat.id != ALLOWED_GROUP:
+        return await nope(e.chat.id, e.chat.title)
+    was = LOCKED
+    LOCKED = not has_delete_right(e.new_chat_member)
+    if LOCKED and (not was or e.old_chat_member.status in ("left", "kicked")):
         with suppress(Exception):
-            await bot.leave_chat(e.chat.id)
+            await bot.send_message(e.chat.id, LOCK_TEXT)
+    elif was and not LOCKED:
+        with suppress(Exception):
+            await bot.send_message(e.chat.id, "🔓 <b>Права получены, бот работает!</b>\nНапиши /help")
 
 
 # ───────── ДУЭЛИ ─────────
@@ -757,6 +816,12 @@ async def main():
             await bot.set_my_commands(cmds, scope=scope)
         except Exception as e:
             logging.error("Не удалось выставить меню команд (%s): %s", scope.type, e)
+    with suppress(Exception):   # при добавлении через «Добавить в группу» Telegram сразу предложит эти права
+        flags = {k: False for k, f in ChatAdministratorRights.model_fields.items() if f.is_required()}
+        flags["can_delete_messages"] = True
+        await bot.set_my_default_administrator_rights(ChatAdministratorRights(**flags))
+    if await refresh_lock():
+        logging.warning("Нет права удалять сообщения в группе — бот заблокирован, пока его не выдадут")
     me_ = await bot.get_me()
     if not me_.can_read_all_group_messages:
         logging.warning("Privacy mode включён: команды без слэша («дуэль», «профиль») бот не увидит, "
