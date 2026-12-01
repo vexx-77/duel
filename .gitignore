@@ -1,5 +1,6 @@
 .env
 data/*
 !data/.gitkeep
+global/
 __pycache__/
 *.pyc
