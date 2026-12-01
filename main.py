@@ -34,15 +34,32 @@ def _int(v):
 
 TOKEN = (os.getenv("token") or "").strip()
 ALLOWED_GROUP = _int(os.getenv("allowed_group"))
-ADMINS = {_int(x) for x in (os.getenv("bot_admin") or "").split(",") if _int(x)}
+
+
+def _del_time():
+    v = str(os.getenv("del_time") or "").strip()
+    if not v.lstrip("-").isdigit():
+        return 60
+    return max(0, min(86400, int(v)))
+
+
+DEL_TIME = _del_time()
+
+
+def cap(sec):
+    return min(sec, DEL_TIME) if DEL_TIME else 0
+
 
 DB_PATH = os.path.join(DATA_DIR, "game.db")
 START_COINS = 500
 START_RATING = 1000
 DELETE_COMMANDS = True
-INFO_TTL = 60
-ERR_TTL = 8
-RESULT_TTL = 180
+INFO_TTL = DEL_TIME
+ERR_TTL = cap(8)
+CANCEL_TTL = cap(15)
+RESULT_TTL = DEL_TIME
+LOSS_CD = 60
+DICE_ANIM = 4
 CHALLENGE_TIMEOUT = 90
 TURN_TIMEOUT = 30
 DAILY_CD = 24 * 3600
@@ -84,11 +101,14 @@ DUEL_MISS = [
 GAMES = {
     "duel": ("🎯", "ДУЭЛЬ"),
     "rr": ("🔫", "РУССКАЯ РУЛЕТКА"),
+    "dice": ("🎲", "КУБИК"),
 }
+STAT_COLS = {"duel": ("wins", "losses"), "rr": ("rr_wins", "rr_losses"), "dice": ("dice_wins", "dice_losses")}
+DICE_FAIR = "🛡 Кубик бросает сам Telegram — бот не может подкрутить результат."
 
 NOT_YOURS = "Это не твоя кнопка"
 
-bot: Bot = None  # type: ignore
+bot = None
 r = Router()
 
 
@@ -111,7 +131,7 @@ class DB:
         """)
         async with self.c.execute("PRAGMA table_info(users)") as cur:
             cols = {row["name"] for row in await cur.fetchall()}
-        for col in ("rr_wins", "rr_losses"):
+        for col in ("rr_wins", "rr_losses", "dice_wins", "dice_losses"):
             if col not in cols:
                 await self.c.execute(f"ALTER TABLE users ADD COLUMN {col} INTEGER DEFAULT 0")
         await self.c.commit()
@@ -389,6 +409,7 @@ class Game:
     bn: str | None
     stake: int
     msg: int = 0
+    thread: int | None = None
     state: str = "wait"
     turn: int = 0
     rnd: int = 0
@@ -399,6 +420,10 @@ class Game:
     bullet: int = 0
     pulls: int = 0
     spins: dict = field(default_factory=dict)
+    must_self: bool = False
+    dice: dict = field(default_factory=dict)
+    dice_msgs: list = field(default_factory=list)
+    result: list = field(default_factory=list)
     log: list = field(default_factory=list)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
@@ -417,6 +442,7 @@ class Game:
 
 
 GAMES_LIVE: dict[int, Game] = {}
+LAST_LOSS: dict[int, float] = {}
 BUSY: dict[int, int] = {}
 SEQ = itertools.count(1)
 
@@ -451,7 +477,9 @@ def player_line(g: Game, u, color):
     extra = ""
     if g.kind == "rr" and g.state == "fight":
         extra = "  🔄" if g.spins.get(u, 0) else "  ✖️"
-    arrow = "  ◂" if g.state == "fight" and g.turn == u else ""
+    if g.kind == "dice" and u in g.dice:
+        extra = f"  🎲 <b>{g.dice[u]}</b>"
+    arrow = "  ◂" if g.state == "fight" and g.turn == u and g.kind != "dice" else ""
     return f"{color} {g.m(u)} · {rating}{extra}{arrow}"
 
 
@@ -459,26 +487,38 @@ def game_text(g: Game):
     if g.state == "wait":
         tgt = g.m(g.b) if g.b else "<i>любой желающий</i>"
         st = f"💰 Ставка: <b>{fmt(g.stake)}</b>" if g.stake else "⭐ Ставка: только рейтинг"
+        fair = f"\n{DICE_FAIR}" if g.kind == "dice" else ""
         return (f"{g.title()}\n{DIV}\n"
                 f"{g.m(g.a)} бросает вызов\n"
-                f"Соперник: {tgt}\n{st}\n{DIV}\n"
+                f"Соперник: {tgt}\n{st}{fair}\n{DIV}\n"
                 f"⏱ На ответ {CHALLENGE_TIMEOUT} сек")
+    if g.state == "done":
+        parts = [g.title(), DIV, *g.result, DIV,
+                 player_line(g, g.a, "🔴"), player_line(g, g.b, "🔵")]
+        if g.log:
+            parts.append("<blockquote expandable>" + "\n".join(g.log[-30:]) + "</blockquote>")
+        return "\n".join(parts)
     parts = [g.title(), DIV, player_line(g, g.a, "🔴"), player_line(g, g.b, "🔵")]
     if g.stake:
         parts.append(f"💰 Банк: <b>{fmt(g.stake * 2)}</b>")
-    if g.kind == "rr" and g.state == "fight":
+    if g.kind == "rr":
         parts.append(f"🛢 Барабан: {rr_drum(g)}")
     if g.log:
-        n = 14 if g.state == "done" else 5
-        parts.append("<blockquote>" + "\n".join(g.log[-n:]) + "</blockquote>")
+        parts.append("<blockquote>" + "\n".join(g.log[-5:]) + "</blockquote>")
     else:
         parts.append(DIV)
-    if g.state == "fight":
-        if g.kind == "duel":
-            parts.append(f"▶️ Ход {g.m(g.turn)} · шанс <b>{duel_chance(g, g.turn)}%</b>")
+    if g.kind == "duel":
+        parts.append(f"▶️ Ход {g.m(g.turn)} · шанс <b>{duel_chance(g, g.turn)}%</b>")
+    elif g.kind == "rr":
+        if g.must_self:
+            parts.append(f"▶️ {g.m(g.turn)}, щёлк вхолостую — теперь <b>стреляй в себя</b>")
         else:
             parts.append(f"▶️ Револьвер у {g.m(g.turn)} · патрон в любом из <b>{rr_left(g)}</b> гнёзд")
-        parts.append(f"⏱ {TURN_TIMEOUT} сек на ход")
+    else:
+        parts.append("🎲 Кубики летят…")
+        parts.append(DICE_FAIR)
+        return "\n".join(parts)
+    parts.append(f"⏱ {TURN_TIMEOUT} сек на ход")
     return "\n".join(parts)
 
 
@@ -493,6 +533,11 @@ def game_kb(g: Game):
             if g.aim.get(g.turn, 0) < DUEL_MAX_AIM else []
         return kb([Btn(text=f"🎯 Выстрел · {duel_chance(g, g.turn)}%", callback_data=f"g:shot:{g.id}")],
                   aim_row,
+                  [Btn(text="🏳 Сдаться", callback_data=f"g:flee:{g.id}")])
+    if g.kind == "dice":
+        return None
+    if g.must_self:
+        return kb([Btn(text="🫵 Выстрелить в себя", callback_data=f"g:self:{g.id}")],
                   [Btn(text="🏳 Сдаться", callback_data=f"g:flee:{g.id}")])
     spin_row = [Btn(text="🔄 Крутануть барабан", callback_data=f"g:spin:{g.id}")] \
         if g.spins.get(g.turn, 0) else []
@@ -514,13 +559,22 @@ def release(g: Game):
             BUSY.pop(u, None)
 
 
-async def close_simple(g: Game, text, ttl=15):
+def drop_dice(g: Game, delay=0):
+    for mid in g.dice_msgs:
+        bg(_del(g.chat, mid, delay))
+    g.dice_msgs = []
+
+
+async def close_simple(g: Game, text, ttl=None):
+    ttl = CANCEL_TTL if ttl is None else ttl
     g.state = "done"
     g.ver += 1
     release(g)
+    drop_dice(g)
     with suppress(TelegramBadRequest):
         await bot.edit_message_text(f"{g.title()}\n{DIV}\n{text}", chat_id=g.chat, message_id=g.msg)
-    bg(_del(g.chat, g.msg, ttl))
+    if ttl:
+        bg(_del(g.chat, g.msg, ttl))
 
 
 def arm(g: Game):
@@ -544,6 +598,7 @@ async def finish(g: Game, w, l, why):
     g.state = "done"
     g.ver += 1
     g.log.append(why)
+    LAST_LOSS[l] = time.time()
     W, L = await db.get(w), await db.get(l)
     ranked = await db.pair_count(w, l) < PAIR_LIMIT
     await db.pair_add(w, l)
@@ -551,32 +606,79 @@ async def finish(g: Game, w, l, why):
     delta = max(1, round(ELO_K * (1 - ea))) if ranked else 0
     st = W["streak"] + 1 if ranked else W["streak"]
     pot = g.stake * 2
-    wcol, lcol = ("wins", "losses") if g.kind == "duel" else ("rr_wins", "rr_losses")
+    wcol, lcol = STAT_COLS[g.kind]
     await db.add(w, pot)
     await db.set(w, rating=W["rating"] + delta, streak=st, best_streak=max(st, W["best_streak"]),
                  won=W["won"] + g.stake, **{wcol: W[wcol] + 1})
     await db.set(l, rating=max(0, L["rating"] - delta), streak=0 if ranked else L["streak"],
                  lost=L["lost"] + g.stake, **{lcol: L[lcol] + 1})
-    g.log.append("")
     money = f" · +{fmt(pot)} 💰" if pot else ""
-    g.log.append(f"🏆 {g.m(w)} +{delta} ⭐{money}")
-    g.log.append(f"💀 {g.m(l)} −{delta} ⭐")
+    g.result = [f"🏆 <b>Победа:</b> {g.m(w)}", f"     +{delta} ⭐{money}",
+                f"💀 <b>Поражение:</b> {g.m(l)}", f"     −{delta} ⭐ · отдых {LOSS_CD} сек"]
     if not ranked:
-        g.log.append(f"ℹ️ Эта пара сегодня уже сыграла {PAIR_LIMIT} раза — рейтинг не меняется")
+        g.result.append(f"ℹ️ Эта пара сегодня уже сыграла {PAIR_LIMIT} раза — рейтинг не меняется")
     elif st % 3 == 0:
         bonus = min(STREAK_BONUS_CAP, 50 * st)
         await db.add(w, bonus)
-        g.log.append(f"🔥 Серия из {st} побед · +{fmt(bonus)} 💰")
+        g.result.append(f"🔥 Серия из {st} побед · +{fmt(bonus)} 💰")
     await db.escrow_del(g.id)
     release(g)
+    drop_dice(g, 2)
     await redraw(g)
-    bg(_del(g.chat, g.msg, RESULT_TTL))
+    if RESULT_TTL:
+        bg(_del(g.chat, g.msg, RESULT_TTL))
+
+
+def loss_wait(uid):
+    return LOSS_CD - (time.time() - LAST_LOSS.get(uid, 0))
+
+
+async def dice_flow(g: Game):
+    try:
+        while True:
+            vals, msgs = {}, []
+            for u in (g.a, g.b):
+                if g.state != "fight":
+                    return
+                s = await bot.send_dice(g.chat, emoji="🎲", message_thread_id=g.thread)
+                msgs.append(s.message_id)
+                g.dice_msgs.append(s.message_id)
+                await asyncio.sleep(DICE_ANIM)
+                if g.state != "fight":
+                    return
+                vals[u] = g.dice[u] = s.dice.value
+                g.log.append(f"🎲 {g.m(u)} выбрасывает <b>{s.dice.value}</b>")
+                await redraw(g)
+            if vals[g.a] != vals[g.b]:
+                break
+            g.log.append("🤝 Ничья — перебрасываем")
+            g.dice = {}
+            await redraw(g)
+            await asyncio.sleep(1.5)
+            for mid in msgs:
+                bg(_del(g.chat, mid, 0))
+                g.dice_msgs.remove(mid)
+        async with g.lock:
+            if g.state != "fight":
+                return
+            w = g.a if vals[g.a] > vals[g.b] else g.b
+            await finish(g, w, g.other(w), f"🏁 Итог: {vals[w]} против {vals[g.other(w)]}")
+    except Exception as e:
+        logging.error("Кубик #%s сломался: %s", g.id, e)
+        async with g.lock:
+            if g.state == "fight":
+                await db.add(g.a, g.stake)
+                await db.add(g.b, g.stake)
+                await db.escrow_del(g.id)
+                await close_simple(g, "⚠️ Telegram не дал бросить кубик. Игра отменена, ставки возвращены.")
 
 
 async def challenge(m: Message, args: list, kind: str):
     u = m.from_user
     if u.id in BUSY:
         return await err(m, "ты уже в игре — доиграй сначала.")
+    if (w := loss_wait(u.id)) > 0:
+        return await err(m, f"после поражения нужно перевести дух — ещё {int(w) + 1} сек.")
     p = await db.get(u.id)
     tid = tname = None
     rep = m.reply_to_message
@@ -584,7 +686,7 @@ async def challenge(m: Message, args: list, kind: str):
         tid, tname = rep.from_user.id, rep.from_user.full_name
         await db.touch(rep.from_user)
     stake = 0
-    cmd = "дуэль" if kind == "duel" else "рулетка"
+    cmd = {"duel": "дуэль", "rr": "рулетка", "dice": "кубик"}[kind]
     for a in args:
         if a.startswith("@"):
             row = await db.by_username(a[1:])
@@ -607,7 +709,8 @@ async def challenge(m: Message, args: list, kind: str):
         t = await db.get(tid)
         if t and t["coins"] < stake:
             return await err(m, f"у {mention(tid, tname)} только {fmt(t['coins'])} 💰")
-    g = Game(id=next(SEQ), kind=kind, chat=m.chat.id, a=u.id, an=u.full_name, b=tid, bn=tname, stake=stake)
+    g = Game(id=next(SEQ), kind=kind, chat=m.chat.id, a=u.id, an=u.full_name, b=tid, bn=tname, stake=stake,
+             thread=th(m))
     GAMES_LIVE[g.id] = g
     BUSY[u.id] = g.id
     s = await say(m, game_text(g), ttl=0, markup=game_kb(g))
@@ -623,6 +726,11 @@ async def duel_cmd(m: Message, args: list):
 @r.message(Cmd("рулетка", "roulette", "rr", "рр"))
 async def rr_cmd(m: Message, args: list):
     await challenge(m, args, "rr")
+
+
+@r.message(Cmd("кубик", "кости", "dice", "куб"))
+async def dice_cmd(m: Message, args: list):
+    await challenge(m, args, "dice")
 
 
 @r.callback_query(F.data.startswith("g:"))
@@ -667,6 +775,8 @@ async def on_wait(c: CallbackQuery, g: Game, act, user):
         return await c.answer("Этот вызов не тебе", show_alert=True)
     if u in BUSY:
         return await c.answer("Ты уже в другой игре", show_alert=True)
+    if (w := loss_wait(u)) > 0:
+        return await c.answer(f"После поражения отдых — ещё {int(w) + 1} сек", show_alert=True)
     await db.touch(user)
     if not await db.spend(g.a, g.stake):
         await c.answer()
@@ -685,6 +795,11 @@ async def on_wait(c: CallbackQuery, g: Game, act, user):
         g.spins = {g.a: RR_SPINS, g.b: RR_SPINS}
         g.log.append(f"🛢 Один патрон, {RR_CHAMBERS} гнёзд. Барабан раскручен.")
         g.log.append(f"🪙 Жребий: револьвер у {g.m(g.turn)}")
+    elif g.kind == "dice":
+        g.log.append("🎲 Бросаем по очереди, у кого больше — тот и победил")
+        await redraw(g)
+        bg(dice_flow(g))
+        return await c.answer("Бросаем!")
     else:
         g.log.append(f"🪙 Жребий: первым стреляет {g.m(g.turn)}")
     arm(g)
@@ -718,6 +833,8 @@ async def on_duel(c: CallbackQuery, g: Game, act, u):
 async def on_rr(c: CallbackQuery, g: Game, act, u):
     en = g.other(u)
     if act == "spin":
+        if g.must_self:
+            return await c.answer("Сначала выстрел в себя", show_alert=True)
         if not g.spins.get(u, 0):
             return await c.answer("Перекрут уже потрачен", show_alert=True)
         g.spins[u] -= 1
@@ -727,20 +844,23 @@ async def on_rr(c: CallbackQuery, g: Game, act, u):
         await redraw(g)
         return await c.answer("Барабан раскручен")
     if act == "opp":
+        if g.must_self:
+            return await c.answer("Сначала выстрел в себя", show_alert=True)
         if rr_pull(g):
             await c.answer("БАХ!")
             return await finish(g, u, en, f"🎯 {g.m(u)} стреляет в {g.m(en)} — 💥 <b>БАХ!</b>")
-        if rr_pull(g):
-            await c.answer("БАХ...")
-            return await finish(g, en, u, f"🎯 {g.m(u)} → {g.m(en)}: щёлк. Теперь в себя… 💥 <b>БАХ!</b>")
-        g.log.append(f"🎯 {g.m(u)} → {g.m(en)}: щёлк. В себя: щёлк.")
-    elif act == "self":
-        if rr_pull(g):
-            await c.answer("БАХ...")
-            return await finish(g, en, u, f"🫵 {g.m(u)} стреляет в себя — 💥 <b>БАХ!</b>")
-        g.log.append(f"🫵 {g.m(u)} стреляет в себя: щёлк.")
-    else:
+        g.must_self = True
+        g.log.append(f"🎯 {g.m(u)} стреляет в {g.m(en)}: щёлк. Теперь очередь виска…")
+        arm(g)
+        await redraw(g)
+        return await c.answer("Щёлк. Теперь в себя.")
+    if act != "self":
         return await c.answer()
+    if rr_pull(g):
+        await c.answer("БАХ...")
+        return await finish(g, en, u, f"🫵 {g.m(u)} стреляет в себя — 💥 <b>БАХ!</b>")
+    g.log.append(f"🫵 {g.m(u)} стреляет в себя: щёлк.")
+    g.must_self = False
     g.rnd += 1
     g.turn = en
     arm(g)
@@ -762,6 +882,7 @@ async def profile(m: Message, args: list):
               f"🔥 Серия: {p['streak']} · лучшая {p['best_streak']}\n{DIV}\n"
               f"🎯 Дуэли: {p['wins']}–{p['losses']} · {winrate(p['wins'], p['losses'])}\n"
               f"🔫 Рулетка: {p['rr_wins']}–{p['rr_losses']} · {winrate(p['rr_wins'], p['rr_losses'])}\n"
+              f"🎲 Кубик: {p['dice_wins']}–{p['dice_losses']} · {winrate(p['dice_wins'], p['dice_losses'])}\n"
               f"📊 Ставки: +{fmt(p['won'])} / −{fmt(p['lost'])}",
               markup=kb([close_btn(m.from_user.id)]))
 
@@ -838,10 +959,10 @@ async def work(m: Message, args: list):
 HELP = {
     "main": f"""🎰 <b>ИГРОВОЙ КЛУБ</b>
 {DIV}
-Две игры один на один, рейтинг и монеты на ставки.
+Три игры один на один, рейтинг и монеты на ставки.
 Купить ничего нельзя — всё решают удача и голова.
 
-🎯 <code>дуэль</code> · 🔫 <code>рулетка</code>
+🎯 <code>дуэль</code> · 🔫 <code>рулетка</code> · 🎲 <code>кубик</code>
 👤 <code>профиль</code> · 🏆 <code>топ</code>
 🎁 <code>бонус</code> · 🛠 <code>работа</code>
 
@@ -862,11 +983,19 @@ HELP = {
 
 В барабане {RR_CHAMBERS} гнёзд и один патрон. Каждый щелчок приближает его.
 За ход выбери:
-🎯 <b>В соперника</b> — если щёлк, сразу стреляешь в себя
+🎯 <b>В соперника</b> — если щёлк, следующим нажатием стреляешь в себя
 🫵 <b>В себя</b> — один выстрел, потом револьвер у соперника
 🔄 <b>Крутануть</b> — перемешать барабан (по {RR_SPINS} разу на игру), потом всё равно стрелять
 
 Барабан на экране: ○ — уже щёлкнуло, ● — ещё неизвестно.""",
+    "dice": f"""🎲 <b>КУБИК</b>
+{DIV}
+<code>кубик 100</code> — так же, как дуэль
+
+Бот бросает кубик за каждого по очереди, у кого больше — тот забирает банк.
+Ничья — кубики удаляются и бросаются заново.
+
+{DICE_FAIR}""",
     "eco": f"""💰 <b>МОНЕТЫ И РЕЙТИНГ</b>
 {DIV}
 🎁 <code>бонус</code> — 250–500 💰 раз в сутки
@@ -875,6 +1004,7 @@ HELP = {
 Каждые 3 победы подряд — бонус до {STREAK_BONUS_CAP} 💰.
 Одна пара влияет на рейтинг до {PAIR_LIMIT} раз в сутки.
 Не сходил за {TURN_TIMEOUT} сек — поражение.
+После поражения — {LOSS_CD} сек отдыха.
 
 Суммы: <code>500</code>, <code>2к</code>, <code>всё</code>""",
 }
@@ -883,14 +1013,14 @@ HELP = {
 def help_kb(sec, owner):
     def b(key, text):
         return Btn(text=("● " if sec == key else "") + text, callback_data=f"h:{key}:{owner}")
-    return kb([b("duel", "🎯 Дуэль"), b("rr", "🔫 Рулетка")],
+    return kb([b("duel", "🎯 Дуэль"), b("rr", "🔫 Рулетка"), b("dice", "🎲 Кубик")],
               [b("eco", "💰 Монеты"), b("main", "🏠 Меню")],
               [close_btn(owner)])
 
 
 @r.message(Cmd("помощь", "help", "start", "команды", "меню", "игра"))
 async def help_cmd(m: Message, args: list):
-    await say(m, HELP["main"], ttl=120, markup=help_kb("main", m.from_user.id))
+    await say(m, HELP["main"], markup=help_kb("main", m.from_user.id))
 
 
 @r.callback_query(F.data.startswith("h:"))
@@ -901,27 +1031,6 @@ async def help_cb(c: CallbackQuery):
     with suppress(TelegramBadRequest):
         await c.message.edit_text(HELP.get(sec, HELP["main"]), reply_markup=help_kb(sec, owner))
     await c.answer()
-
-
-@r.message(Cmd("give", "take", "выдать", "забрать"))
-async def admin_money(m: Message, args: list):
-    if m.from_user.id not in ADMINS:
-        return
-    sign = -1 if m.text.split()[0].lower().lstrip("/!.").split("@")[0] in ("take", "забрать") else 1
-    rep = m.reply_to_message
-    if rep and rep.from_user and args and args[0].isdigit():
-        uid, amt = rep.from_user.id, int(args[0])
-        await db.touch(rep.from_user)
-    elif len(args) >= 2 and args[0].lstrip("-").isdigit() and args[1].isdigit():
-        uid, amt = int(args[0]), int(args[1])
-    else:
-        return await err(m, "формат: <code>/give 100</code> ответом или <code>/give id 100</code>")
-    if not await db.get(uid):
-        return await err(m, "игрок не найден в базе.")
-    await db.add(uid, sign * amt)
-    p = await db.get(uid)
-    await say(m, f"🛠 {mention(uid, p['name'])}: {'+' if sign > 0 else '−'}{fmt(amt)} 💰 "
-                 f"· теперь {fmt(p['coins'])}", ttl=ERR_TTL * 2)
 
 
 async def cancel_all(text):
@@ -936,14 +1045,6 @@ async def cancel_all(text):
                 await close_simple(g, text)
                 n += 1
     return n
-
-
-@r.message(Cmd("stopgames", "stopduels", "стопигры"))
-async def admin_stop(m: Message, args: list):
-    if m.from_user.id not in ADMINS:
-        return
-    n = await cancel_all("🛑 Игра отменена администратором, ставки возвращены.")
-    await say(m, f"🛑 Отменено игр: {n}", ttl=ERR_TTL)
 
 
 async def shutdown():
@@ -976,6 +1077,7 @@ async def main():
         cmds = [
             BotCommand(command="duel", description="🎯 Дуэль (ответом, можно со ставкой)"),
             BotCommand(command="roulette", description="🔫 Русская рулетка"),
+            BotCommand(command="dice", description="🎲 Кубик"),
             BotCommand(command="profile", description="👤 Профиль"),
             BotCommand(command="top", description="🏆 Топ"),
             BotCommand(command="bonus", description="🎁 Ежедневный бонус"),
