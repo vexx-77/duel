@@ -1,8 +1,3 @@
-# -*- coding: utf-8 -*-
-"""
-🤠 Дикий Запад — игровой бот для ОДНОЙ группы Telegram.
-Дуэли (как в Iris), рейтинг ELO, честная экономика без доната и магазинов.
-"""
 import asyncio
 import html
 import itertools
@@ -25,8 +20,8 @@ from aiogram.types import (BotCommand, BotCommandScopeAllGroupChats, BotCommandS
                            ChatMemberUpdated, InlineKeyboardButton as Btn,
                            InlineKeyboardMarkup, Message)
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))       # /app
-DATA_DIR = os.path.join(BASE_DIR, "data")                  # /app/data
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DATA_DIR = os.path.join(BASE_DIR, "data")
 os.makedirs(DATA_DIR, exist_ok=True)
 load_dotenv(os.path.join(BASE_DIR, ".env"))
 
@@ -42,28 +37,25 @@ TOKEN = (os.getenv("token") or "").strip()
 ALLOWED_GROUP = _int(os.getenv("allowed_group"))
 ADMINS = {_int(x) for x in (os.getenv("bot_admin") or "").split(",") if _int(x)}
 
-# ───────── настройки ─────────
 DB_PATH = os.path.join(DATA_DIR, "game.db")
 START_COINS = 500
 START_RATING = 1000
-DELETE_COMMANDS = True      # удалять сообщения-команды игроков (нужно право удаления)
-INFO_TTL = 60               # через сколько сек удалять профиль/топ/магазин и т.п.
-ERR_TTL = 8                 # ошибки
-RESULT_TTL = 180            # итог дуэли
-CHALLENGE_TIMEOUT = 90      # сколько ждать принятия вызова
-TURN_TIMEOUT = 45           # сколько на ход
+DELETE_COMMANDS = True
+INFO_TTL = 60
+ERR_TTL = 8
+RESULT_TTL = 180
+CHALLENGE_TIMEOUT = 90
+TURN_TIMEOUT = 45
 DAILY_CD = 24 * 3600
 WORK_CD = 3600
 ELO_K = 32
 FLOOD_DELAY = 1.0
-PAIR_LIMIT = 3              # сколько дуэлей одной пары за сутки идут в рейтинг (анти-фарм)
-STREAK_BONUS_CAP = 300      # потолок бонуса за серию
-# баланс выстрела, всё в процентах (посчитано: при оптимальной игре ~50/50 независимо от очерёдности)
-# шансы по ходам: 15 → 35 → 45 → 55 → 65 → 75 → 85 → 90
-FIRST_SHOT = 15             # самый первый выстрел дуэли — навскидку
-BASE_CHANCE = 25            # база со второго хода
-STEP_CHANCE = 10            # +% за каждый ход (стрелки сближаются)
-AIM_BONUS = 10              # +% за «целиться» (макс 2 раза подряд)
+PAIR_LIMIT = 3
+STREAK_BONUS_CAP = 300
+FIRST_SHOT = 15
+BASE_CHANCE = 25
+STEP_CHANCE = 10
+AIM_BONUS = 10
 MAX_CHANCE = 90
 
 RANKS = [(1500, "💀 Легенда Дикого Запада"), (1300, "🎯 Снайпер"),
@@ -87,11 +79,10 @@ MISS = [
 
 NOT_YOURS = "🚫 Это не твоя кнопка!"
 
-bot: Bot = None  # type: ignore
+bot: Bot = None
 r = Router()
 
 
-# ───────── база ─────────
 class DB:
     c: aiosqlite.Connection
 
@@ -181,7 +172,6 @@ class DB:
 db = DB()
 
 
-# ───────── утилиты ─────────
 _tasks = set()
 
 
@@ -259,7 +249,6 @@ ALL_CMDS = set()
 
 
 class Cmd(Filter):
-    """Команды и со слэшем, и без: «дуэль 100», «/duel 100», «!дуэль»."""
 
     def __init__(self, *names):
         self.names = set(names)
@@ -282,9 +271,8 @@ class Cmd(Filter):
         return {"args": parts[1:]}
 
 
-# ───────── доступ только из одной группы ─────────
 _seen = {}
-LOCKED = True               # пока у бота нет права удалять сообщения — игра заблокирована
+LOCKED = True
 _lock_warned = 0.0
 LOCK_TEXT = ("🔒 <b>Бот заблокирован</b>\n"
              "Сделай меня админом с правом <b>удалять сообщения</b> — без него я не смогу держать чат чистым.")
@@ -305,7 +293,6 @@ async def refresh_lock():
 
 
 async def nope(chat_id, title=None):
-    logging.warning("Чужой чат %s (%s) — Nope и выхожу", chat_id, title)
     with suppress(Exception):
         await bot.send_message(chat_id, "Nope")
     with suppress(Exception):
@@ -371,7 +358,6 @@ async def on_my_member(e: ChatMemberUpdated):
             await bot.send_message(e.chat.id, "🔓 <b>Права получены, бот работает!</b>\nНапиши /help")
 
 
-# ───────── ДУЭЛИ ─────────
 @dataclass
 class Duel:
     id: int
@@ -382,7 +368,7 @@ class Duel:
     bn: str | None
     stake: int
     msg: int = 0
-    state: str = "wait"     # wait / fight / done
+    state: str = "wait"
     turn: int = 0
     rnd: int = 0
     ra: int = 0
@@ -637,7 +623,6 @@ async def on_fight(c: CallbackQuery, d: Duel, act, u):
     await c.answer()
 
 
-# ───────── ЭКОНОМИКА ─────────
 @r.message(Cmd("профиль", "проф", "стата", "profile", "me"))
 async def profile(m: Message, args: list):
     rep = m.reply_to_message
@@ -724,7 +709,6 @@ async def work(m: Message, args: list):
     await say(m, f"⛏ {me(m.from_user)} {job} и заработал <b>+{amt}</b> 💰")
 
 
-# ───────── ПОМОЩЬ ─────────
 HELP = f"""🤠 <b>Дикий Запад</b>
 
 ⚔️ <b>Дуэли</b>
@@ -750,7 +734,6 @@ async def help_cmd(m: Message, args: list):
     await say(m, HELP, ttl=90, markup=kb([Btn(text="✖ Закрыть", callback_data=f"x:{m.from_user.id}")]))
 
 
-# ───────── АДМИН ─────────
 @r.message(Cmd("give", "take", "выдать", "забрать"))
 async def admin_money(m: Message, args: list):
     if m.from_user.id not in ADMINS:
@@ -789,47 +772,63 @@ async def admin_stop(m: Message, args: list):
     await say(m, f"🛑 Отменено дуэлей: {n}", ttl=ERR_TTL)
 
 
-# ───────── запуск ─────────
+async def shutdown():
+    for d in list(DUELS.values()):
+        if d.state != "done":
+            with suppress(Exception):
+                await close_simple(d, "🛑 Бот выключен, дуэль отменена, ставки возвращены.", ttl=0)
+    with suppress(Exception):
+        await db.escrow_refund_all()
+    for t in list(_tasks):
+        t.cancel()
+    with suppress(Exception):
+        await db.c.close()
+    if bot:
+        with suppress(Exception):
+            await bot.session.close()
+
+
 async def main():
     global bot
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    logging.basicConfig(level=logging.ERROR, format="%(asctime)s %(levelname)s %(message)s")
     if not TOKEN or not ALLOWED_GROUP:
         raise SystemExit("Заполни token и allowed_group в .env")
     await db.open()
-    if n := await db.escrow_refund_all():
-        logging.info("Вернул ставки из %s незавершённых дуэлей", n)
+    await db.escrow_refund_all()
     bot = Bot(TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML, link_preview_is_disabled=True))
     dp = Dispatcher()
     dp.message.outer_middleware(Gate())
     dp.callback_query.outer_middleware(Gate())
     dp.include_router(r)
-    cmds = [
-        BotCommand(command="duel", description="⚔️ Дуэль (ответом, можно со ставкой)"),
-        BotCommand(command="profile", description="👤 Профиль"),
-        BotCommand(command="top", description="🏆 Топ"),
-        BotCommand(command="bonus", description="🎁 Ежедневный бонус"),
-        BotCommand(command="work", description="⛏ Работа"),
-        BotCommand(command="help", description="❓ Помощь"),
-    ]
-    for scope in (BotCommandScopeAllGroupChats(), BotCommandScopeChat(chat_id=ALLOWED_GROUP)):
-        try:
-            await bot.set_my_commands(cmds, scope=scope)
-        except Exception as e:
-            logging.error("Не удалось выставить меню команд (%s): %s", scope.type, e)
-    with suppress(Exception):   # при добавлении через «Добавить в группу» Telegram сразу предложит эти права
-        flags = {k: False for k, f in ChatAdministratorRights.model_fields.items() if f.is_required()}
-        flags["can_delete_messages"] = True
-        await bot.set_my_default_administrator_rights(ChatAdministratorRights(**flags))
-    if await refresh_lock():
-        logging.warning("Нет права удалять сообщения в группе — бот заблокирован, пока его не выдадут")
-    me_ = await bot.get_me()
-    if not me_.can_read_all_group_messages:
-        logging.warning("Privacy mode включён: команды без слэша («дуэль», «профиль») бот не увидит, "
-                        "пока не сделаешь его админом группы или не выключишь /setprivacy в @BotFather")
-    await bot.delete_webhook(drop_pending_updates=True)
-    logging.info("Бот запущен для группы %s", ALLOWED_GROUP)
-    await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
+    try:
+        cmds = [
+            BotCommand(command="duel", description="⚔️ Дуэль (ответом, можно со ставкой)"),
+            BotCommand(command="profile", description="👤 Профиль"),
+            BotCommand(command="top", description="🏆 Топ"),
+            BotCommand(command="bonus", description="🎁 Ежедневный бонус"),
+            BotCommand(command="work", description="⛏ Работа"),
+            BotCommand(command="help", description="❓ Помощь"),
+        ]
+        for scope in (BotCommandScopeAllGroupChats(), BotCommandScopeChat(chat_id=ALLOWED_GROUP)):
+            try:
+                await bot.set_my_commands(cmds, scope=scope)
+            except Exception as e:
+                logging.error("Не удалось выставить меню команд (%s): %s", scope.type, e)
+        with suppress(Exception):
+            flags = {k: False for k, f in ChatAdministratorRights.model_fields.items() if f.is_required()}
+            flags["can_delete_messages"] = True
+            await bot.set_my_default_administrator_rights(ChatAdministratorRights(**flags))
+        await refresh_lock()
+        await bot.delete_webhook(drop_pending_updates=True)
+        print("Бот запущен. Ctrl+C — остановить.")
+        await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
+    finally:
+        await shutdown()
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        pass
+    print("Бот остановлен.")
