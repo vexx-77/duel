@@ -18,7 +18,7 @@ from dotenv import load_dotenv
 from aiogram import BaseMiddleware, Bot, Dispatcher, F, Router
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
-from aiogram.exceptions import TelegramBadRequest
+from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError, TelegramRetryAfter
 from aiogram.filters import Filter
 from aiogram.types import (BotCommand, BotCommandScopeAllGroupChats, BotCommandScopeAllPrivateChats,
                            CallbackQuery, ChatAdministratorRights, ChatMemberUpdated,
@@ -62,6 +62,12 @@ LOSS_CD = 10
 DICE_ANIM = 4
 DAILY_CD = 24 * 3600
 WORK_CD = 10800
+TX_FREE_DAY = 500
+TX_FEE = 10
+TX_CD = 300
+TX_CONFIRM = 150
+TX_CONFIRM2 = 5000
+TX_TTL = 90
 WORK_CURVE = ((3, 1.0), (6, 2.3), (9, 3.5), (12, 5.0))
 ELO_K = 3.2
 LOSS_RATIO = 0.6
@@ -235,7 +241,7 @@ def default(kind, ids):
     if kind == "u":
         return {"v": 2, "id": ids[0], "name": "?", "uname": "", "unames": [], "coins": START_COINS,
                 "rating": START_RATING, "streak": 0, "best_streak": 0, "last_daily": 0.0, "last_work": 0.0,
-                "hide_link": False, "anon": False, "frozen": 0, "stats": new_stats(), "history": [],
+                "hide_link": False, "anon": False, "frozen": 0, "x_day": "", "x_sum": 0, "x_to": {}, "stats": new_stats(), "history": [],
                 "created": now}
     if kind == "gu":
         return {"v": 2, "gid": ids[0], "id": ids[1], "rating": START_RATING, "stats": new_stats(),
@@ -278,6 +284,9 @@ def normalize(kind, data, ids):
         elif k == "stats":
             if isinstance(v, dict):
                 base[k] = {s: int(v.get(s) or 0) for s in STAT_KEYS}
+        elif k == "x_to":
+            if isinstance(v, dict):
+                base[k] = {str(a): float(b) for a, b in v.items() if isinstance(b, (int, float))}
         elif k == "unames":
             if isinstance(v, list):
                 base[k] = [str(x) for x in v if x]
@@ -883,6 +892,7 @@ class Game:
     result: list = field(default_factory=list)
     nudges: list = field(default_factory=list)
     solo: bool = False
+    shown: str = ""
     bonus: dict = field(default_factory=dict)
     log: list = field(default_factory=list)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -1036,13 +1046,27 @@ def is_gone(e):
 
 
 async def redraw(g: Game):
-    try:
-        await bot.edit_message_text(game_text(g), chat_id=g.chat, message_id=g.msg, reply_markup=game_kb(g))
-    except TelegramBadRequest as e:
-        if is_gone(e) and g.state != "done":
-            bg(void_game(g))
-    except Exception as e:
-        logging.error("Не удалось обновить игру: %s", e)
+    for _ in range(4):
+        text = game_text(g)
+        try:
+            await bot.edit_message_text(text, chat_id=g.chat, message_id=g.msg, reply_markup=game_kb(g))
+            g.shown = text
+            return
+        except TelegramRetryAfter as e:
+            await asyncio.sleep(min(e.retry_after, 10) + 0.2)
+        except TelegramBadRequest as e:
+            if "not modified" in str(e).lower():
+                g.shown = text
+            elif is_gone(e) and g.state != "done":
+                bg(void_game(g))
+            else:
+                logging.error("Не удалось обновить игру: %s", e)
+            return
+        except (TelegramNetworkError, asyncio.TimeoutError):
+            await asyncio.sleep(1)
+        except Exception as e:
+            logging.error("Не удалось обновить игру: %s", e)
+            return
 
 
 def clear_nudges(g: Game):
@@ -1319,7 +1343,11 @@ async def watcher():
             if g.state not in ("wait", "fight") or not g.msg:
                 continue
             try:
-                await bot.edit_message_reply_markup(chat_id=g.chat, message_id=g.msg, reply_markup=game_kb(g))
+                if g.state == "fight" and g.kind != "dice" and game_text(g) != g.shown:
+                    async with g.lock:
+                        await redraw(g)
+                else:
+                    await bot.edit_message_reply_markup(chat_id=g.chat, message_id=g.msg, reply_markup=game_kb(g))
             except TelegramBadRequest as e:
                 if is_gone(e):
                     bg(void_game(g))
@@ -1896,6 +1924,151 @@ async def daily(m: Message, args: list):
     await say(m, f"🎁 {me(m.from_user)} · ежедневный бонус · <b>+{amt}</b> 💰")
 
 
+TRANSFERS: dict[str, dict] = {}
+
+
+def today_msk():
+    return datetime.now(MSK).strftime("%Y%m%d")
+
+
+def xfer_calc(S, amt):
+    now = time.time()
+    sent = S["x_sum"] if S["x_day"] == today_msk() else 0
+    free = max(0, TX_FREE_DAY - sent)
+    excess = max(0, amt - free)
+    fee = max(1, round(excess * TX_FEE / 100)) if excess else 0
+    return fee, amt - fee, free
+
+
+def xfer_cd(S, tid):
+    return TX_CD - (time.time() - S["x_to"].get(str(tid), 0))
+
+
+def xfer_text(p, fee, get, free, stage=0):
+    lines = [f"💸 <b>ПЕРЕВОД</b>\n{DIV}",
+             f"<blockquote>Кому: {mention(p['to'], p['toname'])}\nСумма: <b>{fmt(p['amt'])}</b> 💰"]
+    if fee:
+        lines[-1] += f"\nКомиссия {TX_FEE}% сверх {fmt(TX_FREE_DAY)} в сутки: <b>{fmt(fee)}</b>"
+    lines[-1] += f"\nПолучит: <b>{fmt(get)}</b> 💰</blockquote>"
+    if stage:
+        lines.append("⚠️ <b>Крупный перевод.</b> Нажми ещё раз, чтобы отправить.")
+    return "\n".join(lines)
+
+
+async def do_transfer(sid, tid, amt):
+    async with store.tx(("u", sid), ("u", tid)) as t:
+        S = t.r(("u", sid))
+        if S["coins"] < amt:
+            return None, f"не хватает монет — у тебя {fmt(S['coins'])} 💰"
+        if (w := xfer_cd(S, tid)) > 0:
+            return None, f"этому игроку можно переводить раз в {dur(TX_CD)} — ещё {int(w) + 1} сек."
+        fee, get, _ = xfer_calc(S, amt)
+        now = time.time()
+        S = t.w(("u", sid))
+        sent = S["x_sum"] if S["x_day"] == today_msk() else 0
+        S["coins"] -= amt
+        S["x_day"], S["x_sum"] = today_msk(), sent + amt
+        to = {k: v for k, v in S["x_to"].items() if now - v < TX_CD}
+        to[str(tid)] = now
+        S["x_to"] = to
+        t.w(("u", tid))["coins"] += get
+    return (fee, get), None
+
+
+@r.message(Cmd("передать", "скинуть", "отправить", "перевести", "перевод", "give", "pay"))
+async def give_cmd(m: Message, args: list):
+    sid = m.from_user.id
+    tid = tname = None
+    rep_ = m.reply_to_message
+    if rep_ and rep_.from_user and not is_private(m.chat) and not rep_.forum_topic_created:
+        if rep_.from_user.id == BOT_ID or rep_.from_user.is_bot:
+            return await err(m, "боты монеты не принимают.")
+        await ensure(rep_.from_user, m.chat)
+        tid, tname = rep_.from_user.id, clean_name(rep_.from_user.full_name)
+    p = await store.read(("u", sid))
+    amt = None
+    for a in args:
+        if a.startswith("@"):
+            uid = store.by_username(a[1:])
+            if not uid:
+                return await err(m, "не знаю такого игрока — пусть сначала напишет что-нибудь в чат.")
+            tid, tname = uid, (await store.read(("u", uid)))["name"]
+        elif amt is None:
+            amt = parse_amount(a, p["coins"])
+    if amt is None or amt <= 0 or not tid:
+        return await err(m, "формат: <code>передать 500</code> ответом на сообщение "
+                            "или <code>скинуть @ник 500</code>")
+    if tid == sid:
+        return await err(m, "самому себе переводить нечего.")
+    if is_junk_id(tid):
+        return await err(m, "этому получателю перевести нельзя.")
+    if p["coins"] < amt:
+        return await err(m, f"не хватает монет — у тебя {fmt(p['coins'])} 💰")
+    if (w := xfer_cd(p, tid)) > 0:
+        return await err(m, f"этому игроку можно переводить раз в {dur(TX_CD)} — ещё {int(w) + 1} сек.")
+    if amt <= TX_CONFIRM:
+        res, e = await do_transfer(sid, tid, amt)
+        if e:
+            return await err(m, e)
+        fee, get = res
+        extra = f" · комиссия {fmt(fee)}" if fee else ""
+        return await say(m, f"💸 {me(m.from_user)} → {mention(tid, tname)} · <b>{fmt(get)}</b> 💰{extra}")
+    for k in [k for k, v in TRANSFERS.items() if v["exp"] < time.time()]:
+        TRANSFERS.pop(k, None)
+    token = secrets.token_urlsafe(6)
+    need = 2 if amt > TX_CONFIRM2 else 1
+    pr = {"from": sid, "to": tid, "toname": tname, "amt": amt, "need": need, "stage": 0,
+          "exp": time.time() + TX_TTL}
+    TRANSFERS[token] = pr
+    fee, get, free = xfer_calc(p, amt)
+    await say(m, xfer_text(pr, fee, get, free), markup=kb(
+        [Btn(text="✅ Подтвердить", callback_data=f"tx:{token}:ok"),
+         Btn(text="✖️ Отмена", callback_data=f"tx:{token}:no")]), ttl=TX_TTL)
+
+
+@r.callback_query(F.data.startswith("tx:"))
+async def give_cb(c: CallbackQuery):
+    _, token, act = c.data.split(":")
+    pr = TRANSFERS.get(token)
+    if not pr or pr["exp"] < time.time():
+        TRANSFERS.pop(token, None)
+        with suppress(Exception):
+            await c.message.delete()
+        return await c.answer("Перевод устарел, отправь команду ещё раз", show_alert=True)
+    if c.from_user.id != pr["from"]:
+        return await c.answer(NOT_YOURS, show_alert=True)
+    if act == "no":
+        TRANSFERS.pop(token, None)
+        unschedule(c.message.chat.id, c.message.message_id)
+        with suppress(Exception):
+            await c.message.delete()
+        return await c.answer("Отменено")
+    pr["stage"] += 1
+    if pr["stage"] < pr["need"]:
+        pr["exp"] = time.time() + TX_TTL
+        S = await store.read(("u", pr["from"]))
+        fee, get, free = xfer_calc(S, pr["amt"])
+        with suppress(TelegramBadRequest):
+            await c.message.edit_text(xfer_text(pr, fee, get, free, stage=1), reply_markup=kb(
+                [Btn(text="✅ Отправить", callback_data=f"tx:{token}:ok"),
+                 Btn(text="✖️ Отмена", callback_data=f"tx:{token}:no")]))
+        return await c.answer("Подтверди ещё раз")
+    TRANSFERS.pop(token, None)
+    res, e = await do_transfer(pr["from"], pr["to"], pr["amt"])
+    if e:
+        with suppress(TelegramBadRequest):
+            await c.message.edit_text(f"⚠️ {mention(pr['from'], c.from_user.full_name)}, {e}")
+        return await c.answer("Не получилось", show_alert=True)
+    fee, get = res
+    extra = f" · комиссия {fmt(fee)}" if fee else ""
+    with suppress(TelegramBadRequest):
+        await c.message.edit_text(f"💸 {me(c.from_user)} → {mention(pr['to'], pr['toname'])} · "
+                                  f"<b>{fmt(get)}</b> 💰{extra}")
+    schedule(c.message.chat.id, c.message.message_id, INFO_TTL)
+    await c.answer("Готово!")
+
+
+
 @r.message(Cmd("работа", "работать", "work"))
 async def work(m: Message, args: list):
     uid = m.from_user.id
@@ -2086,7 +2259,8 @@ HELP = {
 📋 <b>Команды</b>
 <blockquote>👤 <code>профиль</code> · 🏆 <code>топ</code> · 📜 <code>история</code>
 🎁 <code>бонус</code> — раз в сутки
-🛠 <code>работа</code> — раз в час</blockquote>
+🛠 <code>работа</code> — раз в 3 часа
+💸 <code>передать 500</code> ответом или <code>скинуть @ник 500</code></blockquote>
 <i>Правила каждой игры — кнопками ниже 👇</i>""",
     "pm": f"""🎰 <b>ИГРОВОЙ КЛУБ</b>
 {DIV}
@@ -2128,7 +2302,7 @@ HELP = {
     "eco": f"""💰 <b>МОНЕТЫ И РЕЙТИНГ</b>
 {DIV}
 <blockquote>🎁 <code>бонус</code> — 250–500 💰 раз в сутки
-🛠 <code>работа</code> — 30–200 💰 раз в час</blockquote>
+🛠 <code>работа</code> — 30–200 💰 раз в 3 часа (чем дольше ждёшь, тем больше, до ×5)</blockquote>
 📖 <b>Правила</b>
 <blockquote>Монеты общие для всех чатов. Рейтинг свой в каждом чате, плюс общий 🌍.
 Победитель забирает банк и ⭐, проигравший теряет меньше.
@@ -2258,6 +2432,7 @@ async def main():
             BotCommand(command="history", description="📜 История игр"),
             BotCommand(command="bonus", description="🎁 Ежедневный бонус"),
             BotCommand(command="work", description="🛠 Работа"),
+            BotCommand(command="give", description="💸 Передать монеты"),
             BotCommand(command="help", description="📖 Меню и правила"),
         ]
         group = [
