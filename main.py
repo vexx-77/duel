@@ -241,7 +241,7 @@ def default(kind, ids):
     if kind == "u":
         return {"v": 2, "id": ids[0], "name": "?", "uname": "", "unames": [], "coins": START_COINS,
                 "rating": START_RATING, "streak": 0, "best_streak": 0, "last_daily": 0.0, "last_work": 0.0,
-                "hide_link": False, "anon": False, "frozen": 0, "x_day": "", "x_sum": 0, "x_to": {}, "stats": new_stats(), "history": [],
+                "hide_link": False, "anon": False, "frozen": 0, "fee_recv": False, "x_day": "", "x_sum": 0, "x_to": {}, "stats": new_stats(), "history": [],
                 "created": now}
     if kind == "gu":
         return {"v": 2, "gid": ids[0], "id": ids[1], "rating": START_RATING, "stats": new_stats(),
@@ -1931,48 +1931,66 @@ def today_msk():
     return datetime.now(MSK).strftime("%Y%m%d")
 
 
-def xfer_calc(S, amt):
-    now = time.time()
+def xfer_plan(S, amt, recv_pays):
+    sent = S["x_sum"] if S["x_day"] == today_msk() else 0
+    excess = max(0, amt - max(0, TX_FREE_DAY - sent))
+    fee = max(1, round(excess * TX_FEE / 100)) if excess else 0
+    if recv_pays:
+        return fee, amt - fee, amt
+    return fee, amt, amt + fee
+
+
+def xfer_all(S, bal, recv_pays):
     sent = S["x_sum"] if S["x_day"] == today_msk() else 0
     free = max(0, TX_FREE_DAY - sent)
-    excess = max(0, amt - free)
-    fee = max(1, round(excess * TX_FEE / 100)) if excess else 0
-    return fee, amt - fee, free
+    amt = bal if recv_pays or bal <= free else free + int((bal - free) / (1 + TX_FEE / 100))
+    while amt > 0 and xfer_plan(S, amt, recv_pays)[2] > bal:
+        amt -= 1
+    return amt
 
 
 def xfer_cd(S, tid):
     return TX_CD - (time.time() - S["x_to"].get(str(tid), 0))
 
 
-def xfer_text(p, fee, get, free, stage=0):
-    lines = [f"💸 <b>ПЕРЕВОД</b>\n{DIV}",
-             f"<blockquote>Кому: {mention(p['to'], p['toname'])}\nСумма: <b>{fmt(p['amt'])}</b> 💰"]
+def xfer_text(p, S, stage=0):
+    fee, get, pay = xfer_plan(S, p["amt"], p["recv"])
+    box = f"Кому: {mention(p['to'], p['toname'])}\nПолучит: <b>{fmt(get)}</b> 💰"
     if fee:
-        lines[-1] += f"\nКомиссия {TX_FEE}% сверх {fmt(TX_FREE_DAY)} в сутки: <b>{fmt(fee)}</b>"
-    lines[-1] += f"\nПолучит: <b>{fmt(get)}</b> 💰</blockquote>"
+        who = "получателя" if p["recv"] else "тебя"
+        box += f"\nКомиссия {TX_FEE}% сверх {fmt(TX_FREE_DAY)} в сутки: <b>{fmt(fee)}</b> (с {who})"
+    box += f"\nС тебя спишется: <b>{fmt(pay)}</b> 💰"
+    lines = [f"💸 <b>ПЕРЕВОД</b>\n{DIV}", f"<blockquote>{box}</blockquote>"]
     if stage:
         lines.append("⚠️ <b>Крупный перевод.</b> Нажми ещё раз, чтобы отправить.")
     return "\n".join(lines)
 
 
-async def do_transfer(sid, tid, amt):
+def xfer_kb(token, p, final):
+    return kb([Btn(text="✅ Отправить" if final else "✅ Подтвердить", callback_data=f"tx:{token}:ok")],
+              [Btn(text="💳 Комиссия: на получателе" if p["recv"] else "💳 Комиссия: на мне",
+                   callback_data=f"tx:{token}:fee")],
+              [Btn(text="✖️ Отмена", callback_data=f"tx:{token}:no")])
+
+
+async def do_transfer(sid, tid, amt, recv):
     async with store.tx(("u", sid), ("u", tid)) as t:
         S = t.r(("u", sid))
-        if S["coins"] < amt:
-            return None, f"не хватает монет — у тебя {fmt(S['coins'])} 💰"
+        fee, get, pay = xfer_plan(S, amt, recv)
+        if S["coins"] < pay:
+            return None, f"не хватает монет — нужно {fmt(pay)} 💰, у тебя {fmt(S['coins'])}"
         if (w := xfer_cd(S, tid)) > 0:
             return None, f"этому игроку можно переводить раз в {dur(TX_CD)} — ещё {int(w) + 1} сек."
-        fee, get, _ = xfer_calc(S, amt)
         now = time.time()
         S = t.w(("u", sid))
         sent = S["x_sum"] if S["x_day"] == today_msk() else 0
-        S["coins"] -= amt
+        S["coins"] -= pay
         S["x_day"], S["x_sum"] = today_msk(), sent + amt
         to = {k: v for k, v in S["x_to"].items() if now - v < TX_CD}
         to[str(tid)] = now
         S["x_to"] = to
         t.w(("u", tid))["coins"] += get
-    return (fee, get), None
+    return (fee, get, pay), None
 
 
 @r.message(Cmd("передать", "скинуть", "отправить", "перевести", "перевод", "give", "pay"))
@@ -1987,6 +2005,8 @@ async def give_cmd(m: Message, args: list):
         tid, tname = rep_.from_user.id, clean_name(rep_.from_user.full_name)
     p = await store.read(("u", sid))
     amt = None
+    all_in = False
+    recv = p["fee_recv"]
     for a in args:
         if a.startswith("@"):
             uid = store.by_username(a[1:])
@@ -1995,6 +2015,9 @@ async def give_cmd(m: Message, args: list):
             tid, tname = uid, (await store.read(("u", uid)))["name"]
         elif amt is None:
             amt = parse_amount(a, p["coins"])
+            all_in = a.lower() in ("все", "всё", "all", "вабанк", "ва-банк")
+    if all_in and amt:
+        amt = xfer_all(p, p["coins"], recv)
     if amt is None or amt <= 0 or not tid:
         return await err(m, "формат: <code>передать 500</code> ответом на сообщение "
                             "или <code>скинуть @ник 500</code>")
@@ -2002,28 +2025,25 @@ async def give_cmd(m: Message, args: list):
         return await err(m, "самому себе переводить нечего.")
     if is_junk_id(tid):
         return await err(m, "этому получателю перевести нельзя.")
-    if p["coins"] < amt:
-        return await err(m, f"не хватает монет — у тебя {fmt(p['coins'])} 💰")
+    if (pay := xfer_plan(p, amt, recv)[2]) > p["coins"]:
+        return await err(m, f"не хватает монет — нужно {fmt(pay)} 💰, у тебя {fmt(p['coins'])}")
     if (w := xfer_cd(p, tid)) > 0:
         return await err(m, f"этому игроку можно переводить раз в {dur(TX_CD)} — ещё {int(w) + 1} сек.")
     if amt <= TX_CONFIRM:
-        res, e = await do_transfer(sid, tid, amt)
+        res, e = await do_transfer(sid, tid, amt, recv)
         if e:
             return await err(m, e)
-        fee, get = res
+        fee, get, pay = res
         extra = f" · комиссия {fmt(fee)}" if fee else ""
         return await say(m, f"💸 {me(m.from_user)} → {mention(tid, tname)} · <b>{fmt(get)}</b> 💰{extra}")
     for k in [k for k, v in TRANSFERS.items() if v["exp"] < time.time()]:
         TRANSFERS.pop(k, None)
     token = secrets.token_urlsafe(6)
     need = 2 if amt > TX_CONFIRM2 else 1
-    pr = {"from": sid, "to": tid, "toname": tname, "amt": amt, "need": need, "stage": 0,
-          "exp": time.time() + TX_TTL}
+    pr = {"from": sid, "to": tid, "toname": tname, "amt": amt, "need": need, "stage": 0, "recv": recv,
+          "all": all_in, "exp": time.time() + TX_TTL}
     TRANSFERS[token] = pr
-    fee, get, free = xfer_calc(p, amt)
-    await say(m, xfer_text(pr, fee, get, free), markup=kb(
-        [Btn(text="✅ Подтвердить", callback_data=f"tx:{token}:ok"),
-         Btn(text="✖️ Отмена", callback_data=f"tx:{token}:no")]), ttl=TX_TTL)
+    await say(m, xfer_text(pr, p), markup=xfer_kb(token, pr, False), ttl=TX_TTL)
 
 
 @r.callback_query(F.data.startswith("tx:"))
@@ -2043,23 +2063,28 @@ async def give_cb(c: CallbackQuery):
         with suppress(Exception):
             await c.message.delete()
         return await c.answer("Отменено")
+    S = await store.read(("u", pr["from"]))
+    if act == "fee":
+        pr["recv"] = not pr["recv"]
+        pr["exp"] = time.time() + TX_TTL
+        if pr["all"]:
+            pr["amt"] = xfer_all(S, S["coins"], pr["recv"])
+        with suppress(TelegramBadRequest):
+            await c.message.edit_text(xfer_text(pr, S, pr["stage"]), reply_markup=xfer_kb(token, pr, pr["stage"] > 0))
+        return await c.answer("Комиссия на получателе" if pr["recv"] else "Комиссия на тебе")
     pr["stage"] += 1
     if pr["stage"] < pr["need"]:
         pr["exp"] = time.time() + TX_TTL
-        S = await store.read(("u", pr["from"]))
-        fee, get, free = xfer_calc(S, pr["amt"])
         with suppress(TelegramBadRequest):
-            await c.message.edit_text(xfer_text(pr, fee, get, free, stage=1), reply_markup=kb(
-                [Btn(text="✅ Отправить", callback_data=f"tx:{token}:ok"),
-                 Btn(text="✖️ Отмена", callback_data=f"tx:{token}:no")]))
+            await c.message.edit_text(xfer_text(pr, S, 1), reply_markup=xfer_kb(token, pr, True))
         return await c.answer("Подтверди ещё раз")
     TRANSFERS.pop(token, None)
-    res, e = await do_transfer(pr["from"], pr["to"], pr["amt"])
+    res, e = await do_transfer(pr["from"], pr["to"], pr["amt"], pr["recv"])
     if e:
         with suppress(TelegramBadRequest):
             await c.message.edit_text(f"⚠️ {mention(pr['from'], c.from_user.full_name)}, {e}")
         return await c.answer("Не получилось", show_alert=True)
-    fee, get = res
+    fee, get, pay = res
     extra = f" · комиссия {fmt(fee)}" if fee else ""
     with suppress(TelegramBadRequest):
         await c.message.edit_text(f"💸 {me(c.from_user)} → {mention(pr['to'], pr['toname'])} · "
@@ -2099,7 +2124,8 @@ def settings_text(row):
     return (f"⚙️ <b>НАСТРОЙКИ</b>\n{DIV}\n"
             f"Так тебя видят в топах и истории:\n{public_name(row)}\n{DIV}\n"
             f"🔗 Ссылка на профиль: {onoff(not row['hide_link'])}\n"
-            f"🕶 Анонимность: {onoff(row['anon'])}\n\n"
+            f"🕶 Анонимность: {onoff(row['anon'])}\n"
+            f"💸 Комиссия перевода: {'на получателе' if row['fee_recv'] else 'на мне'}\n\n"
             f"<i>Анонимность заменяет ник на «{ANON}» без ссылки.</i>")
 
 
@@ -2108,6 +2134,8 @@ def settings_kb(row, owner):
                    callback_data=f"s:link:{owner}")],
               [Btn(text=("🕶 Скрыть ник" if not row["anon"] else "🕶 Показать ник"),
                    callback_data=f"s:anon:{owner}")],
+              [Btn(text=("💸 Комиссия: на получателе" if row["fee_recv"] else "💸 Комиссия: на мне"),
+                   callback_data=f"s:fee:{owner}")],
               [close_btn(owner)])
 
 
@@ -2138,10 +2166,13 @@ async def settings_cb(c: CallbackQuery):
         elif what == "anon":
             p = t.w(("u", uid))
             p["anon"] = not p["anon"]
+        elif what == "fee":
+            p = t.w(("u", uid))
+            p["fee_recv"] = not p["fee_recv"]
         row = dict(t.r(("u", uid)))
     with suppress(TelegramBadRequest):
         await c.message.edit_text(settings_text(row), reply_markup=settings_kb(row, owner))
-    await c.answer("Сохранено" if what in ("link", "anon") else None)
+    await c.answer("Сохранено" if what in ("link", "anon", "fee") else None)
 
 
 AWAIT: dict[tuple, dict] = {}
