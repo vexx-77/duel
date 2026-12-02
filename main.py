@@ -1054,6 +1054,7 @@ class Game:
     result: list = field(default_factory=list)
     nudges: list = field(default_factory=list)
     solo: bool = False
+    said: dict = field(default_factory=dict)
     log: list = field(default_factory=list)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
@@ -1070,6 +1071,93 @@ class Game:
         e, t, _ = GAMES[self.kind]
         return f"{e} <b>{t}</b>"
 
+
+
+BOT_SAY = {
+    "p_spin_full": ["Перекрут на ровном месте? Ну-ну, суеверие.", "Все шесть гнёзд целы, а ты всё равно крутишь. Любопытно.",
+                    "Зачем крутить, когда ничего ещё не потеряно? Нервы?", "Барабан и так полный. Но это твоё право.",
+                    "Перекрут без повода — стиль уверенного игрока. Или нет."],
+    "p_spin_late": ["Столько щелчков позади, а ты сбрасываешь прогресс. Смело.", "Перекрут после череды щелчков — расчёт или паника?",
+                    "Вот это нервы: удача была на твоей стороне, а ты всё обнуляешь.", "Я бы так не рискнул, но интересно."],
+    "b_full": ["Шесть гнёзд, шанс невелик. Рискну.", "Спокойно, пока всё 1 к 6.", "Барабан полный, нервы в порядке.",
+               "Начнём с чистого барабана."],
+    "sure_spin": ["Могу выиграть одним выстрелом в тебя, но так скучно. Лучше перекручу — пусть будет интереснее.",
+                  "Одно гнездо и выстрел почти в руках. Только зачем так быстро? Перекручиваю.",
+                  "Победа лежит на ладони, но я люблю драму. Барабан, раскрутись!",
+                  "Исход очевиден, а значит, неинтересен. Перекручиваю.",
+                  "Мог бы закончить прямо сейчас. Но давай продлим удовольствие."],
+    "sure_nospin": ["Ну тут всё очевидно. Прости.", "Перекруты кончились, гнездо одно. Математика, ничего личного.",
+                    "Без вариантов: стреляю в тебя.", "Один патрон, одно гнездо — ничего не поделать.",
+                    "Всё предрешено. Целюсь."],
+    "doom_spin": ["Одно гнездо и оно моё? Нет уж, перекручиваю!", "Судьба смотрит на меня. Спасибо, перекрут.",
+                  "Здесь мне делать нечего. Крутим барабан заново!", "Это гнездо мне не нравится. Перекрутим."],
+    "doom_self": ["Перекрутов нет, патрон мой. Ну, была не была…", "Кажется, это конец. Красиво было.",
+                  "Ох. Тут всего одно гнездо, и оно мне не друг.", "Судьба решила. Держи кулачки… то есть держи револьвер."],
+    "b_opp_click": ["Щёлк. Ты в рубашке родился.", "Не повезло тебе. В смысле, повезло. Запутался.",
+                    "Щёлк. Теперь мой висок, да…", "Пусто. Надо же."],
+    "b_self_ok": ["Фух. Мимо. Твой ход.", "Сердце не бьётся, но всё равно приятно.", "Пронесло. Повторять не хочется.",
+                  "Ещё живой. Твоя очередь."],
+    "p_self_ok": ["Нервы стальные. Или просто повезло.", "Щёлк, и ты с нами. Приятно.", "Пронесло — но барабан короче."],
+    "p_aim": ["Прицеливаешься? Я тоже умею.", "Руки не дрожат? Проверим.", "Тщательно целишься. Мне нравится.",
+              "Хороший подход: целиться надо."],
+    "p_aim_max": ["Дальше целиться некуда. Стреляй уже.", "Точность на максимуме. Чего ждёшь?",
+                  "Больше прицела не будет. Давай."],
+    "b_aim": ["Секунду… ловлю в прицел.", "Затаил дыхание.", "Чуть левее… вот так.", "Не спеши, не спеши…"],
+    "b_noaim": ["Без прицела, на глазок!", "Интуиция подсказывает стрелять.", "Некогда целиться, стреляю!",
+                "На удачу."],
+    "b_miss": ["Мимо… ветер подул, честное слово.", "Пуля слегка свернула. Бывает.", "Промах. Это вообще-то был прицельный.",
+               "Эх, чуть-чуть не хватило."],
+    "p_miss": ["Это даже не рядом.", "Дыши ровнее.", "Мимо. Бывает у лучших.", "Пуля улетела в молоко."],
+    "d_six": ["Шестёрка. Красота.", "Максимум. Попробуй побить.", "Шесть! Кубик сегодня на моей стороне.",
+              "Выше уже некуда."],
+    "d_one": ["Единица. Я ничего не говорил.", "Кубик меня предал.", "Один… ну, зато скромно.",
+              "Бывает. Теперь вся надежда на тебя."],
+    "dp_six": ["Ого, шесть! Придётся постараться.", "Максимум на кубике — уважаю.", "Шестёрка — сильный ход."],
+    "dp_one": ["Единица… сочувствую.", "Ой. Бывает и такое.", "Один — это больно. Но шанс ещё есть."],
+    "d_tie": ["Равенство? Давай ещё раз, мне интересно.", "Одинаково выпало. Бросаем снова.",
+              "Ничья — самое скучное, что есть. Переигрываем."],
+    "win_duel": ["Меткий выстрел, ничего личного.", "Лёгкая тренировка. Приходи ещё.", "Точно в цель. Реванш?"],
+    "lose_duel": ["Ты метко стреляешь. Признаю поражение.", "Хорошо ходишь. Реванш?", "Попал. Уважаю."],
+    "win_rr": ["Барабан сегодня был за меня.", "Тренировка закончена. Хочешь реванш — скажи.", "Повезло. Но это тоже навык."],
+    "lose_rr": ["Ну всё, это было красиво.", "Подстроено… шучу, это просто рандом.", "Барабан не обманешь. Реванш?"],
+    "win_dice": ["Кубики сегодня за меня.", "Ничего, повезёт в следующий раз.", "Сегодня кость легла в мою пользу."],
+    "lose_dice": ["Тут пас, твоя взяла.", "Кубик решил за тебя. Хороший бросок.", "Победа твоя, заслуженно."],
+    "flee": ["Сдаёшься? Ладно, я не злопамятный.", "Бывает. Запускай новую.", "Отступление — тоже стратегия."],
+    "timeout": ["Время вышло, а ход так и не сделан.", "Я ждал-ждал… засчитываю поражение.",
+                "Таймер сильнее нас всех."],
+    "wait": ["Я подожду, у меня время есть.", "Не торопись, я никуда не ухожу.", "Думай спокойно… но не слишком долго."],
+}
+
+OFFER = [
+    "{m}, пока никто не откликнулся. Может, сыграем с тобой вдвоём?",
+    "{m}, желающих нет, зато есть я. Составить компанию?",
+    "{m}, вызов остался без ответа. Могу занять место соперника.",
+    "{m}, тишина в чате. Давай я побуду твоим противником?",
+    "{m}, четыре минуты ожидания — это много. Сыграю с тобой, если хочешь.",
+]
+OFFER_AT = 240
+
+
+def pick(g, key, p=0.4):
+    if random.random() > p:
+        return None
+    pool = BOT_SAY[key]
+    used = g.said.setdefault(key, [])
+    fresh = [x for x in pool if x not in used]
+    if not fresh:
+        last = used[-1] if used else None
+        used.clear()
+        fresh = [x for x in pool if x != last] or pool
+    ph = random.choice(fresh)
+    used.append(ph)
+    return ph
+
+
+def bsay(g, key, p=0.4):
+    if g.solo:
+        ph = pick(g, key, p)
+        if ph:
+            g.log.append(f"🤖 «{ph}»")
 
 GAMES_LIVE: dict[int, Game] = {}
 BUSY: dict[int, int] = {}
@@ -1262,6 +1350,8 @@ def arm(g: Game):
     g.ver += 1
     clear_nudges(g)
     bg(_timeout(g, g.ver, CHALLENGE_TIMEOUT if g.state == "wait" else TURN_TIMEOUT))
+    if g.state == "wait" and not g.b:
+        bg(_offer(g, g.ver))
     if g.state == "fight" and g.kind != "dice":
         if g.solo and g.turn == BOT_ID:
             bg(bot_turn(g, g.ver))
@@ -1285,8 +1375,11 @@ NUDGE_2 = [
 async def nudge(g: Game, texts, ver):
     if g.ver != ver or g.state != "fight":
         return
+    text = random.choice(texts).format(m=g.m(g.turn))
+    if g.solo and texts is NUDGE_1 and (ph := pick(g, "wait", 1)):
+        text += f"\n🤖 «{ph}»"
     try:
-        s = await bot.send_message(g.chat, random.choice(texts).format(m=g.m(g.turn)),
+        s = await bot.send_message(g.chat, text,
                                    message_thread_id=g.thread,
                                    reply_parameters=ReplyParameters(message_id=g.msg,
                                                                     allow_sending_without_reply=True))
@@ -1294,6 +1387,25 @@ async def nudge(g: Game, texts, ver):
         logging.error("Не удалось отправить напоминание: %s", e)
         return
     if g.ver == ver and g.state == "fight" and g.id in GAMES_LIVE:
+        g.nudges.append(s.message_id)
+    else:
+        bg(_del(g.chat, s.message_id, 0))
+
+
+async def _offer(g: Game, ver):
+    await asyncio.sleep(OFFER_AT)
+    if g.ver != ver or g.id not in GAMES_LIVE or g.state != "wait" or g.b:
+        return
+    try:
+        s = await bot.send_message(
+            g.chat, random.choice(OFFER).format(m=mention(g.a, g.an)) +
+            "\n<i>Тренировка: без ставки, рейтинга и статистики.</i>",
+            message_thread_id=g.thread, reply_markup=kb([Btn(text="🤖 Сыграть с ботом", callback_data=f"g:bot:{g.id}")]),
+            reply_parameters=ReplyParameters(message_id=g.msg, allow_sending_without_reply=True))
+    except Exception as e:
+        logging.error("Не удалось предложить игру с ботом: %s", e)
+        return
+    if g.ver == ver and g.state == "wait" and g.id in GAMES_LIVE:
         g.nudges.append(s.message_id)
     else:
         bg(_del(g.chat, s.message_id, 0))
@@ -1343,6 +1455,14 @@ async def finish_solo(g: Game, w, l, why):
     g.log.append(why)
     g.result = [f"🏆 <b>Победа:</b> {g.m(w)}", f"💀 <b>Поражение:</b> {g.m(l)}",
                 "<i>Тренировка: рейтинг и статистика не меняются</i>"]
+    if why.startswith("🏳") and l == g.a:
+        ph = pick(g, "flee", 1)
+    elif why.startswith("⌛") and l == g.a:
+        ph = pick(g, "timeout", 1)
+    else:
+        ph = pick(g, ("win_" if w == BOT_ID else "lose_") + g.kind, 0.8)
+    if ph:
+        g.result.append(f"🤖 «{ph}»")
     release(g)
     drop_dice(g, 2)
     await redraw(g)
@@ -1474,10 +1594,13 @@ async def dice_flow(g: Game):
                     return
                 vals[u] = g.dice[u] = s.dice.value
                 g.log.append(f"🎲 {g.m(u)} выбрасывает <b>{s.dice.value}</b>")
+                if s.dice.value in (1, 6):
+                    bsay(g, ("d_" if u == BOT_ID else "dp_") + ("six" if s.dice.value == 6 else "one"), 0.6)
                 await redraw(g)
             if vals[g.a] != vals[g.b]:
                 break
             g.log.append("🤝 Ничья — перебрасываем")
+            bsay(g, "d_tie", 0.6)
             g.dice = {}
             await redraw(g)
             await asyncio.sleep(1.5)
@@ -1519,13 +1642,57 @@ async def bot_turn(g: Game, ver):
         if g.kind == "duel":
             if g.aim.get(BOT_ID, 0) < DUEL_MAX_AIM and random.random() < 0.4:
                 return await on_duel(c, g, "aim", BOT_ID)
+            if g.aim.get(BOT_ID, 0) == 0:
+                bsay(g, "b_noaim", 0.35)
             return await on_duel(c, g, "shot", BOT_ID)
         if g.kind == "rr":
+            left, can_spin = rr_left(g), g.spins.get(BOT_ID, 0) > 0
             if g.must_self:
+                if left == 1:
+                    bsay(g, "doom_spin" if can_spin else "doom_self", 1)
+                    return await on_rr(c, g, "spin" if can_spin else "self", BOT_ID)
                 return await on_rr(c, g, "self", BOT_ID)
-            if g.spins.get(BOT_ID, 0) and random.random() < 0.25:
+            if left == 1:
+                bsay(g, "sure_spin" if can_spin else "sure_nospin", 1)
+                return await on_rr(c, g, "spin" if can_spin else "opp", BOT_ID)
+            if g.pulls == 0:
+                bsay(g, "b_full", 0.4)
+            if can_spin and random.random() < 0.25:
                 return await on_rr(c, g, "spin", BOT_ID)
             return await on_rr(c, g, "opp", BOT_ID)
+
+
+def solo_init(g: Game):
+    g.turn = random.choice([g.a, g.b])
+    if g.kind == "rr":
+        rr_spin(g)
+        g.spins = {g.a: RR_SPINS, g.b: RR_SPINS}
+        g.log.append(f"🛢 Один патрон, {RR_CHAMBERS} гнёзд. Барабан раскручен.")
+        g.log.append(f"🪙 Жребий: револьвер у {g.m(g.turn)}")
+    elif g.kind == "dice":
+        g.log.append("🎲 Бросаем по очереди, у кого больше — тот и победил")
+    else:
+        g.log.append(f"🪙 Жребий: первым стреляет {g.m(g.turn)}")
+
+
+async def join_bot(c: CallbackQuery, g: Game, user):
+    if user.id != g.a:
+        return await c.answer(NOT_YOURS, show_alert=True)
+    await unfreeze([g.a], g.stake)
+    g.stake = 0
+    g.b, g.bn, g.solo, g.state = BOT_ID, BOT_NAME, True, "fight"
+    g.ra = g.rb = 0
+    g.log = []
+    solo_init(g)
+    await c.answer("Играем!")
+    if g.kind == "dice":
+        g.ver += 1
+        clear_nudges(g)
+        await redraw(g)
+        bg(dice_flow(g))
+    else:
+        arm(g)
+        await redraw(g)
 
 
 async def make_solo(chat_id, thread, user, kind, cmd_msg):
@@ -1533,16 +1700,7 @@ async def make_solo(chat_id, thread, user, kind, cmd_msg):
         return BUSY_MARK
     g = Game(id=next(SEQ), kind=kind, chat=chat_id, a=user.id, an=clean_name(user.full_name), b=BOT_ID,
              bn=BOT_NAME, stake=0, thread=thread, cmd=cmd_msg, solo=True, state="fight")
-    g.turn = random.choice([g.a, g.b])
-    if kind == "rr":
-        rr_spin(g)
-        g.spins = {g.a: RR_SPINS, g.b: RR_SPINS}
-        g.log.append(f"🛢 Один патрон, {RR_CHAMBERS} гнёзд. Барабан раскручен.")
-        g.log.append(f"🪙 Жребий: револьвер у {g.m(g.turn)}")
-    elif kind == "dice":
-        g.log.append("🎲 Бросаем по очереди, у кого больше — тот и победил")
-    else:
-        g.log.append(f"🪙 Жребий: первым стреляет {g.m(g.turn)}")
+    solo_init(g)
     GAMES_LIVE[g.id] = g
     BUSY[user.id] = g.id
     try:
@@ -1753,6 +1911,8 @@ async def on_wait(c: CallbackQuery, g: Game, act, user):
             await c.answer()
             return await close_simple(g, f"🐔 {g.m(g.b)} отказывается от вызова.")
         return await c.answer(NOT_YOURS, show_alert=True)
+    if act == "bot":
+        return await join_bot(c, g, user)
     if act != "acc":
         return await c.answer()
     if u == g.a:
@@ -1803,6 +1963,7 @@ async def on_duel(c: CallbackQuery, g: Game, act, u):
             return await c.answer("Точнее уже некуда — стреляй", show_alert=True)
         g.aim[u] = g.aim.get(u, 0) + 1
         g.log.append(f"🔭 {g.m(u)} целится… (+{DUEL_AIM}%)")
+        bsay(g, "b_aim" if u == BOT_ID else ("p_aim_max" if g.aim[u] >= DUEL_MAX_AIM else "p_aim"), 0.4)
     elif act == "shot":
         p = duel_chance(g, u)
         g.aim[u] = 0
@@ -1810,6 +1971,7 @@ async def on_duel(c: CallbackQuery, g: Game, act, u):
             await c.answer("Есть попадание!")
             return await finish(g, u, en, f"💥 {g.m(u)} попадает! ({p}%)")
         g.log.append("💨 " + random.choice(DUEL_MISS).format(g.m(u)))
+        bsay(g, "b_miss" if u == BOT_ID else "p_miss", 0.4)
     else:
         return await c.answer()
     g.rnd += 1
@@ -1825,6 +1987,9 @@ async def on_rr(c: CallbackQuery, g: Game, act, u):
         if not g.spins.get(u, 0):
             return await c.answer("Перекрут уже потрачен", show_alert=True)
         g.spins[u] -= 1
+        if u != BOT_ID:
+            bsay(g, "p_spin_full" if g.pulls == 0 else "p_spin_late", 0.7 if g.pulls == 0 else 0.5) \
+                if g.pulls == 0 or g.pulls >= 2 else None
         rr_spin(g)
         g.log.append(f"🔄 {g.m(u)} раскручивает барабан")
         arm(g)
@@ -1838,6 +2003,8 @@ async def on_rr(c: CallbackQuery, g: Game, act, u):
             return await finish(g, u, en, f"🎯 {g.m(u)} стреляет в {g.m(en)} — 💥 <b>БАХ!</b>")
         g.must_self = True
         g.log.append(f"🎯 {g.m(u)} стреляет в {g.m(en)}: щёлк. Теперь очередь виска…")
+        if u == BOT_ID:
+            bsay(g, "b_opp_click", 0.4)
         arm(g)
         await redraw(g)
         return await c.answer("Щёлк. Теперь в себя.")
@@ -1847,6 +2014,7 @@ async def on_rr(c: CallbackQuery, g: Game, act, u):
         await c.answer("БАХ...")
         return await finish(g, en, u, f"🫵 {g.m(u)} стреляет в себя — 💥 <b>БАХ!</b>")
     g.log.append(f"🫵 {g.m(u)} стреляет в себя: щёлк.")
+    bsay(g, "b_self_ok" if u == BOT_ID else "p_self_ok", 0.4)
     g.must_self = False
     g.rnd += 1
     g.turn = en
