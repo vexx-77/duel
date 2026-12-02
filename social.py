@@ -62,7 +62,7 @@ async def profile(m: Message, args: list, forced=None):
                                         ("🎲 Кубик", STAT_COLS["dice"]))]
     stat_block.append(pair_line("📊 Ставки", f"+{fmt(sc['won'])} / −{fmt(sc['lost'])}",
                                 f"+{fmt(sg['won'])} / −{fmt(sg['lost'])}", private))
-    lines = [f"👤 <b>{label}</b>{status}", f"<b>{rank(pc['rating'])}</b>", DIV,
+    lines = [f"{'🎩' if pg['hat'] else '👤'} <b>{label}</b>{status}", f"<b>{rank(pc['rating'])}</b>", DIV,
              "<blockquote>" + "\n".join(main_block) + "</blockquote>",
              "<blockquote>" + "\n".join(stat_block) + "</blockquote>",
              f"📅 В боте с <b>{fmt_dt(pg['created'])}</b> МСК ({age_text(pg['created'])})"]

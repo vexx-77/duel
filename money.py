@@ -7,27 +7,34 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton as Btn, Message
 from contextlib import suppress
 from datetime import datetime
 import ctx
-from config import DAILY_CD, DIV, INFO_TTL, JOBS, MSK, NOT_YOURS, TX_CD, TX_CONFIRM, TX_CONFIRM2, TX_FEE, TX_FREE_DAY, TX_TTL, WORK_CD
+from config import HAT_PRICE, DAILY_CD, DIV, INFO_TTL, JOBS, MSK, NOT_YOURS, TX_CD, TX_CONFIRM, TX_CONFIRM2, TX_FEE, TX_FREE_DAY, TX_TTL, WORK_CD
 from util import clean_name, dur, fmt, is_junk_id, left, work_mult
 from storage import store
 from core import Cmd, ensure, err, is_private, kb, me, mention, parse_amount, say, schedule, unschedule
+from quests import qp
 from pick import PICK_HANDLERS, lookup_arg, is_amount, resolve_user
-from ctx import r
+from ctx import bot, r
 
 
 @r.message(Cmd("бонус", "bonus", "daily", "ежедневка"))
 async def daily(m: Message, args: list):
     uid = m.from_user.id
     amt = random.randint(250, 500)
+    done = []
     async with store.tx(("u", uid)) as t:
         wait = DAILY_CD - (time.time() - t.r(("u", uid))["last_daily"])
         if wait <= 0:
             p = t.w(("u", uid))
             p["coins"] += amt
             p["last_daily"] = time.time()
+            done = qp(p, [("bonus", None, 1)])
     if wait > 0:
         return await err(m, f"до следующего бонуса — {left(wait)}.")
-    await say(m, f"🎁 {me(m.from_user)} · ежедневный бонус · <b>+{amt}</b> 💰")
+    await say(m, f"🎁 {me(m.from_user)} · ежедневный бонус · <b>+{amt}</b> 💰" + quest_lines(done))
+
+
+def quest_lines(done):
+    return "".join(f"\n🎯 «{t}» · +{fmt(rw)} 💰" for t, rw in done)
 
 
 TRANSFERS: dict[str, dict] = {}
@@ -216,6 +223,7 @@ async def work(m: Message, args: list):
     job, lo, hi = random.choice(JOBS)
     amt = random.randint(lo, hi)
     mult = 1.0
+    done = []
     async with store.tx(("u", uid)) as t:
         last = t.r(("u", uid))["last_work"]
         wait = WORK_CD - (time.time() - last)
@@ -226,10 +234,52 @@ async def work(m: Message, args: list):
             p = t.w(("u", uid))
             p["coins"] += amt
             p["last_work"] = time.time()
+            done = qp(p, [("work", None, 1)])
     if wait > 0:
         return await err(m, f"до следующей работы — {left(wait)}.")
     bonus = f" · ×{mult:.1f}".replace(".", ",") if mult >= 1.05 else ""
-    await say(m, f"🛠 {me(m.from_user)} · {job} · <b>+{amt}</b> 💰{bonus}")
+    await say(m, f"🛠 {me(m.from_user)} · {job} · <b>+{amt}</b> 💰{bonus}" + quest_lines(done))
 
 
 PICK_HANDLERS["give"] = give_cmd
+
+
+HAT_TEXTS = {
+    "bought": ["🎩 <b>Шляпа куплена!</b>\nС этой минуты в профиле вместо 👤 красуется 🎩. Носи с достоинством.",
+               "🎩 <b>Сделка состоялась.</b>\nШляпа твоя: теперь она украшает твой профиль вместо 👤."],
+    "have": ["🎩 Шляпа у тебя уже есть — вторая на голову не поместится.",
+             "🎩 Ты уже носишь шляпу. Одной вполне достаточно."],
+    "poor": ["🎩 Шляпа стоит {price} 💰, а у тебя сейчас {n}. Возвращайся, когда накопишь."],
+}
+
+
+@r.message(Cmd("купить шляпу"))
+async def hat_cmd(m: Message, args: list):
+    uid = m.from_user.id
+    if is_junk_id(uid):
+        return
+    state, coins = "bought", 0
+    async with store.tx(("u", uid)) as t:
+        P = t.r(("u", uid))
+        coins = P["coins"]
+        if P["hat"]:
+            state = "have"
+        elif coins < HAT_PRICE:
+            state = "poor"
+        else:
+            p = t.w(("u", uid))
+            p["coins"] -= HAT_PRICE
+            p["hat"] = True
+    text = random.choice(HAT_TEXTS[state]).format(price=HAT_PRICE, n=fmt(coins))
+    try:
+        await bot.send_message(uid, text)
+    except Exception:
+        if state == "bought":
+            async with store.tx(("u", uid)) as t:
+                p = t.w(("u", uid))
+                p["coins"] += HAT_PRICE
+                p["hat"] = False
+        return
+    if not is_private(m.chat):
+        with suppress(Exception):
+            await bot.delete_message(m.chat.id, m.message_id)

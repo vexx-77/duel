@@ -14,6 +14,7 @@ from core import Gate, _del, _tasks, bg, err, is_cmd, is_private
 from games import GAMES_LIVE, close_simple, watcher
 from menus import AWAIT, hist_items, hist_kb, hist_text, parse_date
 from ctx import bot, r
+import quests  # noqa: F401
 import games  # noqa: F401
 import social  # noqa: F401
 import money  # noqa: F401

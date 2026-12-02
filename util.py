@@ -114,7 +114,7 @@ def default(kind, ids):
     if kind == "u":
         return {"v": 2, "id": ids[0], "name": "?", "uname": "", "unames": [], "coins": START_COINS,
                 "rating": START_RATING, "streak": 0, "best_streak": 0, "last_daily": 0.0, "last_work": 0.0,
-                "hide_link": False, "anon": False, "frozen": 0, "fee_recv": False, "x_day": "", "x_sum": 0, "x_to": {}, "stats": new_stats(), "history": [],
+                "hide_link": False, "anon": False, "frozen": 0, "fee_recv": False, "hat": False, "q": {}, "x_day": "", "x_sum": 0, "x_to": {}, "stats": new_stats(), "history": [],
                 "created": now}
     if kind == "gu":
         return {"v": 2, "gid": ids[0], "id": ids[1], "rating": START_RATING, "stats": new_stats(),
@@ -157,6 +157,10 @@ def normalize(kind, data, ids):
         elif k == "stats":
             if isinstance(v, dict):
                 base[k] = {s: int(v.get(s) or 0) for s in STAT_KEYS}
+        elif k == "q":
+            if isinstance(v, dict):
+                base[k] = {pk: c for pk, c in v.items() if pk in ("d", "w", "m") and isinstance(c, dict)
+                           and isinstance(c.get("id"), str) and isinstance(c.get("items"), list)}
         elif k == "x_to":
             if isinstance(v, dict):
                 base[k] = {str(a): float(b) for a, b in v.items() if isinstance(b, (int, float))}

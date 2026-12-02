@@ -15,6 +15,7 @@ from config import BOT_NAME, CANCEL_TTL, CHALLENGE_TIMEOUT, DICE_ANIM, DICE_FAIR
 from util import clean_name, dur, esc, fmt, left
 from storage import store
 from core import Cmd, _del, bg, ensure, err, is_private, kb, me, mention, parse_amount, say, schedule, th, track, unschedule
+from quests import qp
 from pick import PICK_HANDLERS, lookup_arg, is_amount, resolve_user
 from ctx import bot, r
 
@@ -430,6 +431,10 @@ async def finish(g: Game, w, l, why):
         for s_ in (Lg["stats"], Lc["stats"]):
             s_[lcol] += 1
             s_["lost"] += g.stake
+        evw = [("play", g.kind, 1), ("win", g.kind, 1), ("streak", None, st)]
+        if g.stake:
+            evw.append(("earn", None, g.stake))
+        quest_done = [(w, *c) for c in qp(Wg, evw)] + [(l, *c) for c in qp(Lg, [("play", g.kind, 1)])]
         entry = {"id": secrets.token_hex(6), "t": time.time(), "k": g.kind, "c": g.chat, "w": w,
                  "a": g.a, "b": g.b, "s": g.stake,
                  "p": [[w, gain_c, gain_g, g.stake + bonus], [l, -loss_c, -loss_g, -g.stake]]}
@@ -442,6 +447,8 @@ async def finish(g: Game, w, l, why):
                 f"     {delta_text(loss_c, loss_g, '−')} · отдых {LOSS_CD} сек"]
     if bonus:
         g.result.append(f"🔥 Серия из {st} побед · +{fmt(bonus)} 💰")
+    for qu, qt, qr in quest_done:
+        g.result.append(f"🎯 {g.m(qu)}: «{qt}» · +{fmt(qr)} 💰")
     release(g)
     drop_dice(g, 2)
     await redraw(g)

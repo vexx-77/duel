@@ -6,8 +6,8 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton as Btn, Message
 from contextlib import suppress
 from datetime import datetime
 import ctx
-from config import ANON, DICE_FAIR, DIV, DUEL_AIM, DUEL_CHANCE, DUEL_FIRST_SHOT, DUEL_MAX_AIM, GAMES, GROUP_HISTORY_MAX, INPUT_TTL, LOSS_CD, MSK, NOT_YOURS, PAGE_SIZE, RR_CHAMBERS, RR_SPINS, STREAK_BONUS_CAP, TURN_TIMEOUT
-from util import dur, fmt_dt, signed
+from config import ANON, TX_CD, TX_CONFIRM, TX_CONFIRM2, TX_FEE, TX_FREE_DAY, DICE_FAIR, DIV, DUEL_AIM, DUEL_CHANCE, DUEL_FIRST_SHOT, DUEL_MAX_AIM, GAMES, GROUP_HISTORY_MAX, INPUT_TTL, LOSS_CD, MSK, NOT_YOURS, PAGE_SIZE, RR_CHAMBERS, RR_SPINS, STREAK_BONUS_CAP, TURN_TIMEOUT
+from util import dur, fmt, fmt_dt, signed
 from storage import store
 from core import Cmd, close_btn, err, is_private, kb, public_name, say
 from ctx import r
@@ -183,12 +183,15 @@ HELP = {
 ⚔️ <b>Как сыграть</b>
 <blockquote>Ответь на сообщение игрока:
 <code>дуэль 100</code> · <code>рулетка 100</code> · <code>кубик 100</code>
+Или назови его: <code>дуэль @ник 100</code>, <code>дуэль бобр</code>
+Без игрока — открытый вызов, <code>дуэль соло</code> — тренировка с ботом.
 100 — ставка. Без числа играете на рейтинг.</blockquote>
 📋 <b>Команды</b>
 <blockquote>👤 <code>профиль</code> · 🏆 <code>топ</code> · 📜 <code>история</code>
+📋 <code>задания</code> — ежедневные, недельные, месячные
 🎁 <code>бонус</code> — раз в сутки
 🛠 <code>работа</code> — раз в 3 часа
-💸 <code>передать 500</code> ответом или <code>скинуть @ник 500</code></blockquote>
+💸 <code>передать 500 ник</code> — перевод монет</blockquote>
 <i>Правила каждой игры — кнопками ниже 👇</i>""",
     "pm": f"""🎰 <b>ИГРОВОЙ КЛУБ</b>
 {DIV}
@@ -198,8 +201,10 @@ HELP = {
 <blockquote>👤 <code>профиль</code> — статистика по всем чатам
 🌍 <code>топ</code> — глобальный топ
 📜 <code>история</code> — твои игры во всех чатах
-🎁 <code>бонус</code> · 🛠 <code>работа</code>
-⚙️ <code>настройки</code> — как тебя видят в топах</blockquote>""",
+📋 <code>задания</code> · 🎁 <code>бонус</code> · 🛠 <code>работа</code>
+💸 <code>передать 500 @ник</code> — перевод монет
+⚙️ <code>настройки</code> — топы, комиссия перевода</blockquote>
+<i>Игра с ботом: <code>дуэль соло</code>, <code>рулетка соло</code>, <code>кубик соло</code>.</i>""",
     "duel": f"""🎯 <b>ДУЭЛЬ</b>
 {DIV}
 <blockquote><code>дуэль 100</code> — ответом на сообщение
@@ -209,7 +214,10 @@ HELP = {
 📖 <b>Правила</b>
 <blockquote>Стреляете по очереди. Шанс попасть — <b>{DUEL_CHANCE}%</b>, и он не растёт.
 🔭 <b>Прицелиться</b> — +{DUEL_AIM}% к следующему выстрелу (до {DUEL_MAX_AIM} раз), но ход уходит сопернику.
-Первый выстрел — навскидку, <b>{DUEL_FIRST_SHOT}%</b>: так очерёдность не даёт преимущества.</blockquote>
+Первый выстрел — навскидку, <b>{DUEL_FIRST_SHOT}%</b>: так очерёдность не даёт преимущества.
+Дуэль затянулась (по 10 ходов у каждого): каждый твой промах добавляет +1% к твоему следующему выстрелу.
+После 50 ходов у каждого появляется кнопка 🤝 <b>Ничья</b> — её может нажать любой из двоих.
+🏳 <b>Сдаться</b> — нажми дважды в течение 5 секунд.</blockquote>
 ❄️ <i>Ставка замораживается при вызове и возвращается, если игра не состоялась.</i>""",
     "rr": f"""🔫 <b>РУССКАЯ РУЛЕТКА</b>
 {DIV}
@@ -227,10 +235,22 @@ HELP = {
 <blockquote>Бот бросает кубик за каждого по очереди — у кого больше, тот забирает банк.
 Ничья — кубики удаляются и бросаются заново.</blockquote>
 {DICE_FAIR}""",
+    "tx": f"""💸 <b>ПЕРЕВОДЫ</b>
+{DIV}
+<blockquote><code>передать 500</code> — ответом на сообщение
+<code>скинуть @ник 500</code> · <code>отправить бобр 1к</code>
+Можно ссылкой <code>t.me/ник</code> или просто ником без @.</blockquote>
+📖 <b>Правила</b>
+<blockquote>До {TX_FREE_DAY} 💰 в сутки без комиссии, дальше — {TX_FEE}% сверх лимита.
+Лимит копится за день: два перевода по {TX_FREE_DAY} — второй уже с комиссией.
+Одному игроку — не чаще раза в {dur(TX_CD)}.
+Свыше {TX_CONFIRM} 💰 нужно подтверждение, свыше {fmt(TX_CONFIRM2)} 💰 — двойное.
+При подтверждении можно выбрать, на ком комиссия. По умолчанию — на отправителе, это меняется в настройках в личке.</blockquote>""",
     "eco": f"""💰 <b>МОНЕТЫ И РЕЙТИНГ</b>
 {DIV}
 <blockquote>🎁 <code>бонус</code> — 250–500 💰 раз в сутки
-🛠 <code>работа</code> — 30–200 💰 раз в 3 часа (чем дольше ждёшь, тем больше, до ×5)</blockquote>
+🛠 <code>работа</code> — 30–200 💰 раз в 3 часа. Чем дольше ждёшь, тем больше: 6 ч — ×2,3, 9 ч — ×3,5, 12 ч — ×5
+📋 <code>задания</code> — ежедневные, недельные и месячные, награда сразу</blockquote>
 📖 <b>Правила</b>
 <blockquote>Монеты общие для всех чатов. Рейтинг свой в каждом чате, плюс общий 🌍.
 Победитель забирает банк и ⭐, проигравший теряет меньше.
@@ -246,7 +266,8 @@ def help_kb(sec, owner, private):
         return Btn(text=("● " if sec == key else "") + text, callback_data=f"h:{key}:{owner}")
     home = "pm" if private else "main"
     rows = [[b("duel", "🎯 Дуэль"), b("rr", "🔫 Рулетка"), b("dice", "🎲 Кубик")],
-            [b("eco", "💰 Монеты"), b(home, "🏠 Меню")]]
+            [b("eco", "💰 Монеты"), b("tx", "💸 Переводы")],
+            [b(home, "🏠 Меню")]]
     if private:
         rows.append([Btn(text="⚙️ Настройки", callback_data=f"s:open:{owner}")])
         if ctx.BOT_USERNAME:
