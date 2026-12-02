@@ -15,6 +15,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from dotenv import load_dotenv
+
+import nick
 from aiogram import BaseMiddleware, Bot, Dispatcher, F, Router
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
@@ -63,6 +65,8 @@ DICE_ANIM = 4
 DAILY_CD = 24 * 3600
 WORK_CD = 10800
 FLEE_CONFIRM = 5
+PICK_TTL = 60
+PICK_MAX = 8
 TX_FREE_DAY = 500
 TX_FEE = 5
 TX_CD = 300
@@ -478,7 +482,7 @@ class Store:
                         del self.uidx[un]
             names = [x for x in [obj["uname"], *obj["unames"]] if x]
             self.gidx[uid] = {"rating": obj["rating"], "coins": obj["coins"], "names": names,
-                              "games": games_of(obj["stats"]),
+                              "games": games_of(obj["stats"]), "name": obj["name"],
                               "eco": bool(obj["last_daily"] or obj["last_work"])}
             for un in names:
                 self.uidx[un] = uid
@@ -1552,11 +1556,11 @@ async def busy_prompt(m: Message, kind, tid, tname, stake):
     await say(m, f"⚠️ {me(m.from_user)}, {text}", markup=kb([Btn(text=label, callback_data=f"n:{token}")]))
 
 
-async def challenge(m: Message, args: list, kind: str):
-    words = {"соло", "solo", "бот", "bot"}
+async def challenge(m: Message, args: list, kind: str, forced=None):
+    solo_words = {"соло", "solo", "бот", "bot"}
     if BOT_USERNAME:
-        words.add("@" + BOT_USERNAME.lower())
-    solo = any(a.lower() in words for a in args)
+        solo_words.add("@" + BOT_USERNAME.lower())
+    solo = any(a.lower() in solo_words for a in args)
     rp = m.reply_to_message
     if rp and rp.from_user and rp.from_user.id == BOT_ID:
         solo = True
@@ -1582,19 +1586,24 @@ async def challenge(m: Message, args: list, kind: str):
         tid, tname = rep.from_user.id, clean_name(rep.from_user.full_name)
     p = await store.read(("u", u.id))
     stake = 0
-    cmd = {"duel": "дуэль", "rr": "рулетка", "dice": "кубик"}[kind]
+    qwords = []
+    if forced:
+        tid, tname = forced
     for a in args:
         if a.startswith("@"):
             uid = store.by_username(a[1:])
             if not uid:
                 return await err(m, "не знаю такого игрока — пусть сначала напишет что-нибудь в чат.")
             tid, tname = uid, (await store.read(("u", uid)))["name"]
+        elif is_amount(a) and not stake:
+            stake = parse_amount(a, p["coins"])
         else:
-            v = parse_amount(a, p["coins"])
-            if v is None:
-                return await err(m, f"формат: <code>{cmd} 100</code> ответом на сообщение "
-                                    f"или <code>{cmd} @ник 100</code>")
-            stake = v
+            qwords.append(a)
+    if qwords and not tid:
+        got = await resolve_user(m, kind, args, qwords)
+        if not got:
+            return
+        tid, tname = got
     if tid == u.id:
         return await err(m, "сам с собой не получится.")
     res = await make_game(m.chat.id, th(m), u, kind, tid, tname, stake, m.message_id)
@@ -1602,6 +1611,75 @@ async def challenge(m: Message, args: list, kind: str):
         return await busy_prompt(m, kind, tid, tname, stake)
     if res:
         return await err(m, res)
+
+
+PICKS: dict[str, dict] = {}
+
+
+def is_amount(tok):
+    t = tok.lower()
+    return t in ("все", "всё", "all", "вабанк", "ва-банк") or parse_amount(t, 0) is not None
+
+
+async def resolve_user(m: Message, kind, args, words, exclude_self=True, strict=False):
+    query = " ".join(words)
+    pool = list((await store.group_ratings(m.chat.id)).keys()) if not is_private(m.chat) else list(store.gidx)
+    cands = []
+    for uid in pool:
+        row = store.gidx.get(uid)
+        if not row or is_junk_id(uid) or uid == BOT_ID or (exclude_self and uid == m.from_user.id):
+            continue
+        cands.append((uid, row.get("name") or "", row["names"][0] if row["names"] else ""))
+    score, found = nick.search(query, cands)
+    if not found:
+        await err(m, f"не нашёл игрока «{esc(query)}». Он должен хотя бы раз написать в этом чате.")
+        return None
+    if len(found) == 1 and (score >= 80 or not strict):
+        return found[0][0], found[0][1]
+    for k in [k for k, v in PICKS.items() if v["exp"] < time.time()]:
+        PICKS.pop(k, None)
+    token = secrets.token_urlsafe(6)
+    PICKS[token] = {"owner": m.from_user.id, "m": m, "kind": kind, "args": args, "found": found[:PICK_MAX],
+                    "exp": time.time() + PICK_TTL}
+    rows = []
+    for i, (uid, name, un) in enumerate(found[:PICK_MAX]):
+        label = f"{name} (@{un})" if un else name
+        rows.append([Btn(text=label[:60], callback_data=f"pk:{token}:{i}")])
+    rows.append([Btn(text="✖️ Отмена", callback_data=f"pk:{token}:no")])
+    head = "Нашлось несколько игроков" if len(found) > 1 else "Ты имеешь в виду этого игрока?"
+    await say(m, f"🔎 <b>{head}</b>\n{DIV}\nЗапрос: <b>{esc(query)}</b>\nВыбери, кого нужно 👇",
+              ttl=PICK_TTL, markup=kb(*rows))
+    return None
+
+
+@r.callback_query(F.data.startswith("pk:"))
+async def pick_cb(c: CallbackQuery):
+    _, token, act = c.data.split(":")
+    p = PICKS.get(token)
+    if not p or p["exp"] < time.time():
+        PICKS.pop(token, None)
+        with suppress(Exception):
+            await c.message.delete()
+        return await c.answer("Выбор устарел, отправь команду ещё раз", show_alert=True)
+    if c.from_user.id != p["owner"]:
+        return await c.answer(NOT_YOURS, show_alert=True)
+    PICKS.pop(token, None)
+    unschedule(c.message.chat.id, c.message.message_id)
+    with suppress(Exception):
+        await c.message.delete()
+    if act == "no":
+        return await c.answer("Отменено")
+    uid, name, _ = p["found"][int(act)]
+    await c.answer()
+    m, kind, args = p["m"], p["kind"], p["args"]
+    forced = (uid, name)
+    if kind in ("duel", "rr", "dice"):
+        return await challenge(m, args, kind, forced)
+    if kind == "give":
+        return await give_cmd(m, args, forced)
+    if kind == "prof":
+        return await profile(m, args, forced)
+
 
 
 @r.message(Cmd("дуэль", "duel", "дуель", "вызов", "дд"))
@@ -1813,20 +1891,31 @@ def wl(stats, w, l):
 
 
 @r.message(Cmd("профиль", "проф", "стата", "profile", "me"))
-async def profile(m: Message, args: list):
+async def profile(m: Message, args: list, forced=None):
     private = is_private(m.chat)
     rep = m.reply_to_message
     u = rep.from_user if (not private and rep and rep.from_user and not rep.from_user.is_bot
                           and not is_junk_id(rep.from_user.id) and not rep.forum_topic_created) else m.from_user
     uid, label = u.id, me(u)
-    for a in args:
-        if a.startswith("@"):
-            tid = store.by_username(a[1:])
-            if not tid:
-                return await err(m, "не знаю такого игрока — пусть сначала напишет что-нибудь в чат.")
-            uid = tid
-            label = mention(tid, (await store.read(("u", tid)))["name"])
-            break
+    qwords = []
+    if forced:
+        uid, label = forced[0], mention(*forced)
+    else:
+        for a in args:
+            if a.startswith("@"):
+                tid = store.by_username(a[1:])
+                if not tid:
+                    return await err(m, "не знаю такого игрока — пусть сначала напишет что-нибудь в чат.")
+                uid = tid
+                label = mention(tid, (await store.read(("u", tid)))["name"])
+                qwords = []
+                break
+            qwords.append(a)
+        if qwords and not (rep and rep.from_user):
+            got = await resolve_user(m, "prof", args, qwords, exclude_self=False)
+            if not got:
+                return
+            uid, label = got[0], mention(*got)
     if uid == u.id and u.id != m.from_user.id:
         await ensure(u, m.chat)
     pg = await store.read(("u", uid))
@@ -2000,7 +2089,7 @@ async def do_transfer(sid, tid, amt, recv):
 
 
 @r.message(Cmd("передать", "скинуть", "отправить", "перевести", "перевод", "give", "pay"))
-async def give_cmd(m: Message, args: list):
+async def give_cmd(m: Message, args: list, forced=None):
     sid = m.from_user.id
     tid = tname = None
     rep_ = m.reply_to_message
@@ -2013,15 +2102,25 @@ async def give_cmd(m: Message, args: list):
     amt = None
     all_in = False
     recv = p["fee_recv"]
+    qwords = []
+    if forced:
+        tid, tname = forced
     for a in args:
         if a.startswith("@"):
             uid = store.by_username(a[1:])
             if not uid:
                 return await err(m, "не знаю такого игрока — пусть сначала напишет что-нибудь в чат.")
             tid, tname = uid, (await store.read(("u", uid)))["name"]
-        elif amt is None:
+        elif amt is None and is_amount(a):
             amt = parse_amount(a, p["coins"])
             all_in = a.lower() in ("все", "всё", "all", "вабанк", "ва-банк")
+        else:
+            qwords.append(a)
+    if qwords and not tid:
+        got = await resolve_user(m, "give", args, qwords, strict=True)
+        if not got:
+            return
+        tid, tname = got
     if all_in and amt:
         amt = xfer_all(p, p["coins"], recv)
     if amt is None or amt <= 0 or not tid:
