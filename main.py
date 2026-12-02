@@ -25,7 +25,7 @@ from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Filter
 from aiogram.types import (BotCommand, BotCommandScopeAllGroupChats, BotCommandScopeAllPrivateChats,
                            CallbackQuery, ChatAdministratorRights, ChatMemberUpdated,
-                           InlineKeyboardButton as Btn, InlineKeyboardMarkup, Message)
+                           InlineKeyboardButton as Btn, InlineKeyboardMarkup, Message, ReplyParameters)
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(BASE_DIR, "data")
@@ -1346,7 +1346,9 @@ async def dice_flow(g: Game):
             for u in (g.a, g.b):
                 if g.state != "fight":
                     return
-                s = await bot.send_dice(g.chat, emoji="🎲", message_thread_id=g.thread)
+                s = await bot.send_dice(g.chat, emoji="🎲", message_thread_id=g.thread,
+                                    reply_parameters=ReplyParameters(message_id=g.msg,
+                                                                     allow_sending_without_reply=True))
                 msgs.append(s.message_id)
                 g.dice_msgs.append(s.message_id)
                 await asyncio.sleep(DICE_ANIM)
