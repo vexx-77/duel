@@ -8,7 +8,7 @@ from aiogram.types import (BotCommand, BotCommandScopeAllGroupChats, BotCommandS
 from contextlib import suppress
 from datetime import datetime
 import ctx
-from config import BOT_NAME, BOT_NAME_OFF, MSK, PAGE_SIZE, TOKEN
+from config import MSK, PAGE_SIZE, TOKEN
 from storage import store
 from core import Gate, _del, _tasks, bg, err, is_cmd, is_private
 from games import GAMES_LIVE, close_simple, watcher
@@ -66,18 +66,9 @@ async def cancel_all(text):
                 await close_simple(g, text)
 
 
-async def set_name(name, timeout=10):
-    try:
-        await asyncio.wait_for(bot.set_my_name(name=name), timeout)
-    except Exception as e:
-        logging.error("Не удалось сменить имя бота: %s", e)
-
-
 async def shutdown():
     with suppress(Exception):
         await asyncio.wait_for(cancel_all("🛑 Бот выключен, игра отменена, ставки возвращены."), 20)
-    if bot:
-        await set_name(BOT_NAME_OFF)
     for t in list(_tasks):
         t.cancel()
     if bot:
@@ -125,7 +116,6 @@ async def main():
             flags = {k: False for k, f in ChatAdministratorRights.model_fields.items() if f.is_required()}
             flags["can_delete_messages"] = True
             await bot.set_my_default_administrator_rights(ChatAdministratorRights(**flags))
-        await set_name(BOT_NAME)
         await bot.delete_webhook(drop_pending_updates=True)
         bg(watcher())
         print("Бот запущен. Ctrl+C — остановить.")

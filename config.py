@@ -78,8 +78,6 @@ DUEL_DRAW_AT = 100
 RR_CHAMBERS = 6
 RR_SPINS = 1
 
-BOT_NAME = "Стрельбище дикого телеграма"
-BOT_NAME_OFF = "🛑 | Стрельбище дикого телеграма"
 
 MSK = timezone(timedelta(hours=3))
 DIV = "━━━━━ ✦ ━━━━━"
