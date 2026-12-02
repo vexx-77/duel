@@ -8,6 +8,7 @@ import os
 import random
 import re
 import secrets
+import shutil
 import sqlite3
 import time
 import unicodedata
@@ -28,7 +29,8 @@ from aiogram.types import (BotCommand, BotCommandScopeAllGroupChats, BotCommandS
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(BASE_DIR, "data")
-GLOBAL_DIR = os.path.join(BASE_DIR, "global")
+OLD_GLOBAL_DIR = os.path.join(BASE_DIR, "global")
+GLOBAL_DIR = os.path.join(DATA_DIR, "global")
 USERS_DIR = os.path.join(GLOBAL_DIR, "users")
 GROUPS_DIR = os.path.join(GLOBAL_DIR, "groups")
 for _d in (DATA_DIR, USERS_DIR, GROUPS_DIR):
@@ -53,7 +55,7 @@ def cap(sec):
 
 
 START_COINS = 500
-START_RATING = 1000
+START_RATING = 100
 INFO_TTL = DEL_TIME
 ERR_TTL = cap(8)
 CANCEL_TTL = cap(15)
@@ -64,7 +66,7 @@ LOSS_CD = 10
 DICE_ANIM = 4
 DAILY_CD = 24 * 3600
 WORK_CD = 3600
-ELO_K = 32
+ELO_K = 3.2
 LOSS_RATIO = 0.6
 FLOOD_DELAY = 1.0
 STREAK_BONUS_CAP = 300
@@ -77,6 +79,8 @@ PERSONAL_HISTORY_MAX = 1000
 WATCH_EVERY = 20
 PENDING_TTL = 300
 INPUT_TTL = 90
+KEEP_LAST = 7
+BAD_IDS = {777000, 1087968824, 136817688, 1271266957}
 
 DUEL_FIRST_SHOT = 5
 DUEL_CHANCE = 10
@@ -94,8 +98,8 @@ DIV = "┄┄┄┄┄┄┄┄┄┄┄┄┄┄"
 ANON = "Анонимный стрелок."
 GROUPS = ("group", "supergroup")
 
-RANKS = [(1500, "👑 Легенда"), (1300, "💎 Мастер"), (1150, "🔥 Ветеран"),
-         (1000, "🎯 Стрелок"), (0, "🌱 Новичок")]
+RANKS = [(150, "👑 Легенда"), (130, "💎 Мастер"), (115, "🔥 Ветеран"),
+         (100, "🎯 Стрелок"), (0, "🌱 Новичок")]
 
 JOBS = [
     ("разгрузка фуры с арбузами", 60, 130), ("ремонт роутера для соседа", 50, 120),
@@ -191,7 +195,7 @@ def rank(rating):
 
 
 def fmt_dt(ts):
-    return datetime.fromtimestamp(ts, MSK).strftime("%d.%m.%y %H:%M")
+    return datetime.fromtimestamp(ts, MSK).strftime("%d.%m.%Y %H:%M")
 
 
 def new_stats():
@@ -201,19 +205,72 @@ def new_stats():
 def default(kind, ids):
     now = time.time()
     if kind == "u":
-        return {"v": 1, "id": ids[0], "name": "?", "uname": "", "unames": [], "coins": START_COINS,
+        return {"v": 2, "id": ids[0], "name": "?", "uname": "", "unames": [], "coins": START_COINS,
                 "rating": START_RATING, "streak": 0, "best_streak": 0, "last_daily": 0.0, "last_work": 0.0,
                 "hide_link": False, "anon": False, "frozen": 0, "stats": new_stats(), "history": [],
                 "legacy": None, "created": now}
     if kind == "gu":
-        return {"v": 1, "gid": ids[0], "id": ids[1], "rating": START_RATING, "stats": new_stats(),
+        return {"v": 2, "gid": ids[0], "id": ids[1], "rating": START_RATING, "stats": new_stats(),
                 "created": now}
-    return {"v": 1, "id": ids[0], "title": "", "history": [], "created": now}
+    return {"v": 2, "id": ids[0], "title": "", "history": [], "created": now}
+
+
+def _sc(x):
+    if isinstance(x, (int, float)) and not isinstance(x, bool):
+        return max(0, round(x / 10))
+    return x
+
+
+def _scd(x):
+    if not isinstance(x, (int, float)) or isinstance(x, bool) or x == 0:
+        return x
+    v = round(x / 10)
+    return v if v else (1 if x > 0 else -1)
+
+
+def upgrade_v2(data):
+    d = dict(data)
+    if "rating" in d:
+        d["rating"] = _sc(d["rating"])
+    leg = d.get("legacy")
+    if isinstance(leg, dict) and "rating" in leg:
+        d["legacy"] = {**leg, "rating": _sc(leg["rating"])}
+    if isinstance(d.get("history"), list):
+        hist = []
+        for e in d["history"]:
+            if isinstance(e, dict) and isinstance(e.get("p"), list):
+                e = dict(e)
+                e["p"] = [[p[0], _scd(p[1]), _scd(p[2]), *p[3:]] if isinstance(p, list) and len(p) >= 3 else p
+                          for p in e["p"]]
+            hist.append(e)
+        d["history"] = hist
+    return d
+
+
+def rt(d):
+    v = d.get("rating")
+    return _sc(int(v)) if v is not None else START_RATING
+
+
+def games_of(stats):
+    return sum(stats[k] for k in ("duel_w", "duel_l", "rr_w", "rr_l", "dice_w", "dice_l"))
+
+
+def is_junk_id(uid):
+    return uid <= 0 or uid in BAD_IDS
+
+
+def is_junk(obj):
+    return is_junk_id(obj["id"]) or (obj["uname"].endswith("bot") and not games_of(obj["stats"])
+                                     and not obj["last_daily"] and not obj["last_work"])
 
 
 def normalize(kind, data, ids):
     if not isinstance(data, dict):
         raise ValueError("not a dict")
+    ver = data.get("v") if isinstance(data.get("v"), int) else 1
+    if ver < 2:
+        data = upgrade_v2(data)
     base = default(kind, ids)
     for k, dv in base.items():
         if k not in data:
@@ -241,6 +298,7 @@ def normalize(kind, data, ids):
                 base[k] = [e for e in v if isinstance(e, dict) and "p" in e and "t" in e]
         elif k == "legacy":
             base[k] = v if isinstance(v, dict) else None
+    base["v"] = 2
     for k in ("coins", "frozen", "rating", "streak", "best_streak"):
         if k in base:
             base[k] = max(0, base[k])
@@ -423,17 +481,19 @@ class Store:
                     if self.uidx.get(un) == uid:
                         del self.uidx[un]
             names = [x for x in [obj["uname"], *obj["unames"]] if x]
-            self.gidx[uid] = {"rating": obj["rating"], "coins": obj["coins"], "names": names}
+            self.gidx[uid] = {"rating": obj["rating"], "coins": obj["coins"], "names": names,
+                              "games": games_of(obj["stats"]),
+                              "eco": bool(obj["last_daily"] or obj["last_work"])}
             for un in names:
                 self.uidx[un] = uid
         elif key[0] == "gu":
             gr = self.grp.get(key[1])
             if gr is not None:
-                gr[key[2]] = obj["rating"]
+                gr[key[2]] = (obj["rating"], games_of(obj["stats"]))
 
     def scan_sync(self):
         cleanup_tmp()
-        out, fixed = [], 0
+        out, junk = [], set()
         for fn in os.listdir(USERS_DIR):
             if not (fn.startswith("user_") and fn.endswith(".json")):
                 continue
@@ -442,16 +502,37 @@ class Store:
             except ValueError:
                 continue
             path = os.path.join(USERS_DIR, fn)
+            raw, _ = read_json(path)
             obj, fresh = load_entity(path, "u", (uid,))
             if fresh:
                 continue
+            if is_junk(obj):
+                junk.add(uid)
+                with suppress(OSError):
+                    os.remove(path)
+                continue
+            old = isinstance(raw, dict) and (raw.get("v") if isinstance(raw.get("v"), int) else 1) < 2
             if obj["frozen"] > 0:
                 obj["coins"] += obj["frozen"]
                 obj["frozen"] = 0
+                old = True
+            if old:
                 write_atomic(path, obj)
-                fixed += 1
             out.append(obj)
-        return out, fixed
+        for dn in os.listdir(DATA_DIR):
+            d = os.path.join(DATA_DIR, dn)
+            if not (dn.startswith("group_") and os.path.isdir(d)):
+                continue
+            for fn in os.listdir(d):
+                if fn.startswith("user_") and fn.endswith(".json"):
+                    try:
+                        uid = int(fn[5:-5])
+                    except ValueError:
+                        continue
+                    if is_junk_id(uid) or uid in junk:
+                        with suppress(OSError):
+                            os.remove(os.path.join(d, fn))
+        return out, len(junk)
 
     async def startup(self):
         out, _ = await asyncio.to_thread(self.scan_sync)
@@ -470,7 +551,9 @@ class Store:
                         if fn.startswith("user_") and fn.endswith(".json"):
                             with suppress(ValueError):
                                 uid = int(fn[5:-5])
-                                gr[uid] = (await self.read(("gu", gid, uid)))["rating"]
+                                if not is_junk_id(uid):
+                                    o = await self.read(("gu", gid, uid))
+                                    gr[uid] = (o["rating"], games_of(o["stats"]))
                     self.grp_ready.add(gid)
         return self.grp[gid]
 
@@ -479,6 +562,24 @@ class Store:
 
 
 store = Store()
+
+
+def move_old_global():
+    if not os.path.isdir(OLD_GLOBAL_DIR):
+        return
+    for sub in ("users", "groups"):
+        src, dst = os.path.join(OLD_GLOBAL_DIR, sub), os.path.join(GLOBAL_DIR, sub)
+        if not os.path.isdir(src):
+            continue
+        os.makedirs(dst, exist_ok=True)
+        for fn in os.listdir(src):
+            t = os.path.join(dst, fn)
+            if not os.path.exists(t):
+                shutil.move(os.path.join(src, fn), t)
+        with suppress(OSError):
+            os.rmdir(src)
+    with suppress(OSError):
+        os.rmdir(OLD_GLOBAL_DIR)
 
 
 def migrate_sync():
@@ -520,7 +621,7 @@ def migrate_sync():
         names = [x for x in str(d.get("unames") or "").split(",") if x] or ([un] if un else [])
         u = default("u", (int(d["id"]),))
         u.update(name=clean_name(d.get("name") or "?"), uname=un, unames=names,
-                 coins=int(d.get("coins") or 0), rating=int(d.get("rating") or START_RATING),
+                 coins=int(d.get("coins") or 0), rating=rt(d),
                  streak=int(d.get("streak") or 0), best_streak=int(d.get("best_streak") or 0),
                  last_daily=float(d.get("last_daily") or 0), last_work=float(d.get("last_work") or 0),
                  hide_link=bool(d.get("hide_link")), anon=bool(d.get("anon")), stats=stats_of(d))
@@ -549,7 +650,7 @@ def migrate_sync():
         for d in rows(p):
             uid = int(d["id"])
             gu = default("gu", (gid, uid))
-            gu.update(rating=int(d.get("rating") or START_RATING), stats=stats_of(d))
+            gu.update(rating=rt(d), stats=stats_of(d))
             gusers[(gid, uid)] = gu
             if uid in users:
                 users[uid]["legacy"] = None
@@ -597,36 +698,67 @@ async def _del(chat, mid, delay=0):
         await bot.delete_message(chat, mid)
 
 
-_timers = {}
+TRACK = {}
+META = {}
 
 
-async def _timed_del(chat, mid, delay, extras):
+def forget(chat, mid, cancel=True):
+    m = META.pop((chat, mid), None)
+    lst = TRACK.get(chat)
+    if lst and mid in lst:
+        lst.remove(mid)
+    if m and cancel and m["task"]:
+        m["task"].cancel()
+    return m
+
+
+async def _timed_del(chat, mid, delay):
     await asyncio.sleep(delay)
-    _timers.pop((chat, mid), None)
-    for x in [mid, *extras]:
+    m = forget(chat, mid, cancel=False)
+    for x in [mid, *(m["extras"] if m else [])]:
         with suppress(Exception):
             await bot.delete_message(chat, x)
 
 
+def rebalance(chat):
+    for mid in TRACK.get(chat, [])[:-KEEP_LAST]:
+        m = META.get((chat, mid))
+        if m and m["delay"] and m["task"] is None:
+            m["task"] = bg(_timed_del(chat, mid, m["delay"]))
+
+
+def track(chat, mid):
+    if not DEL_TIME or not mid or (chat, mid) in META:
+        return
+    META[(chat, mid)] = {"delay": None, "extras": [], "task": None}
+    TRACK.setdefault(chat, []).append(mid)
+    rebalance(chat)
+
+
 def unschedule(chat, mid):
-    old = _timers.pop((chat, mid), None)
-    if old:
-        old[0].cancel()
-        return old[2]
-    return []
+    m = forget(chat, mid)
+    return m["extras"] if m else []
 
 
 def schedule(chat, mid, delay, extras=None):
-    old = unschedule(chat, mid)
-    ex = list(extras) if extras is not None else old
-    if delay and mid:
-        _timers[(chat, mid)] = (bg(_timed_del(chat, mid, delay, ex)), delay, ex)
+    if not DEL_TIME or not mid:
+        return
+    track(chat, mid)
+    m = META[(chat, mid)]
+    if m["task"]:
+        m["task"].cancel()
+        m["task"] = None
+    m["delay"] = delay or None
+    if extras is not None:
+        m["extras"] = list(extras)
+    rebalance(chat)
 
 
 def bump(chat, mid):
-    v = _timers.get((chat, mid))
-    if v:
-        schedule(chat, mid, v[1])
+    m = META.get((chat, mid))
+    if m and m["task"] and m["delay"]:
+        m["task"].cancel()
+        m["task"] = bg(_timed_del(chat, mid, m["delay"]))
 
 
 def mention(uid, name):
@@ -809,7 +941,7 @@ class Gate(BaseMiddleware):
         if not msg or msg.chat.type == "channel":
             return
         u = event.from_user
-        if not u or u.is_bot:
+        if not u or u.is_bot or is_junk_id(u.id) or getattr(msg, "sender_chat", None):
             return
         chat = msg.chat
         if chat.type in GROUPS and await locked(chat.id):
@@ -933,12 +1065,18 @@ def rr_pull(g: Game) -> bool:
 def player_line(g: Game, u, color):
     rating = g.ra if u == g.a else g.rb
     extra = ""
-    if g.kind == "rr" and g.state == "fight":
-        extra = "  🔄" if g.spins.get(u, 0) else "  ✖️"
+    if g.kind == "rr" and g.state == "fight" and g.spins.get(u, 0):
+        extra = " · 🔄"
     if g.kind == "dice" and u in g.dice:
-        extra = f"  🎲 <b>{g.dice[u]}</b>"
-    arrow = "  ◂" if g.state == "fight" and g.turn == u and g.kind != "dice" else ""
-    return f"{color} {g.m(u)} · {rating}{extra}{arrow}"
+        extra = f" · 🎲 <b>{g.dice[u]}</b>"
+    return f"{color} {g.m(u)} · ⭐{rating}{extra}"
+
+
+def head_line(g: Game):
+    if not g.stake:
+        return f"{g.title()} · ⭐ на рейтинг"
+    bank = g.stake * 2 if g.state != "wait" else g.stake
+    return f"{g.title()} · 💰 <b>{fmt(bank)}</b>"
 
 
 def game_text(g: Game):
@@ -951,31 +1089,27 @@ def game_text(g: Game):
                 f"Соперник: {tgt}\n{st}{fair}\n{DIV}\n"
                 f"⏱ На ответ {dur(CHALLENGE_TIMEOUT)}")
     if g.state == "done":
-        parts = [g.title(), DIV, *g.result, DIV,
-                 player_line(g, g.a, "🔴"), player_line(g, g.b, "🔵")]
+        parts = [head_line(g), DIV, *g.result]
         if g.log:
             parts.append("<blockquote expandable>" + "\n".join(g.log[-30:]) + "</blockquote>")
         return "\n".join(parts)
-    parts = [g.title(), DIV, player_line(g, g.a, "🔴"), player_line(g, g.b, "🔵")]
-    if g.stake:
-        parts.append(f"💰 Банк: <b>{fmt(g.stake * 2)}</b>")
-    if g.kind == "rr":
-        parts.append(f"🛢 Барабан: {rr_drum(g)}")
-    if g.log:
-        parts.append("<blockquote>" + "\n".join(g.log[-5:]) + "</blockquote>")
-    else:
-        parts.append(DIV)
-    if g.kind == "duel":
-        parts.append(f"▶️ Ход {g.m(g.turn)} · шанс <b>{duel_chance(g, g.turn)}%</b>")
-    elif g.kind == "rr":
-        if g.must_self:
-            parts.append(f"▶️ {g.m(g.turn)}, щёлк вхолостую — теперь выстрел <b>в себя</b>")
-        else:
-            parts.append(f"▶️ Револьвер у {g.m(g.turn)} · патрон в любом из <b>{rr_left(g)}</b> гнёзд")
-    else:
-        parts.append("🎲 Кубики летят…")
-        parts.append(DICE_FAIR)
+    parts = [head_line(g), DIV, player_line(g, g.a, "🔴"), player_line(g, g.b, "🔵"), DIV]
+    if g.kind == "dice":
+        parts += ["🎲 <b>Кубики летят…</b>", DICE_FAIR]
+        if g.log:
+            parts.append("<blockquote>" + "\n".join(g.log[-4:]) + "</blockquote>")
         return "\n".join(parts)
+    if g.kind == "duel":
+        parts += [f"👉 <b>Ход: {g.m(g.turn)}</b>", f"🎯 Шанс попадания: <b>{duel_chance(g, g.turn)}%</b>"]
+    else:
+        parts.append(f"🛢 {rr_drum(g)}")
+        if g.must_self:
+            parts.append(f"👉 <b>{g.m(g.turn)}: выстрел в себя</b>")
+        else:
+            parts.append(f"👉 <b>Револьвер у {g.m(g.turn)}</b>")
+        parts.append(f"🎰 Патрон в одном из <b>{rr_left(g)}</b> гнёзд")
+    if g.log:
+        parts.append("<blockquote>" + "\n".join(g.log[-4:]) + "</blockquote>")
     parts.append(f"⏱ {dur(TURN_TIMEOUT)} на ход")
     return "\n".join(parts)
 
@@ -1089,7 +1223,7 @@ async def _timeout(g: Game, ver, sec):
 
 
 def elo(wr, lr):
-    return max(1, round(ELO_K * (1 - 1 / (1 + 10 ** ((lr - wr) / 400)))))
+    return max(1, round(ELO_K * (1 - 1 / (1 + 10 ** ((lr - wr) / 40)))))
 
 
 def add_hist(lst, entry, limit):
@@ -1283,6 +1417,7 @@ async def make_game(chat_id, thread, user, kind, tid, tname, stake, cmd_msg):
         await unfreeze([user.id], stake)
         return "не получилось отправить вызов, попробуй ещё раз."
     g.msg = s.message_id
+    track(chat_id, g.msg)
     arm(g)
     return None
 
@@ -1541,22 +1676,24 @@ async def profile(m: Message, args: list):
     private = is_private(m.chat)
     rep = m.reply_to_message
     u = rep.from_user if (not private and rep and rep.from_user and not rep.from_user.is_bot
-                          and not rep.forum_topic_created) else m.from_user
+                          and not is_junk_id(rep.from_user.id) and not rep.forum_topic_created) else m.from_user
     if u.id != m.from_user.id:
         await ensure(u, m.chat)
     pg = await store.read(("u", u.id))
     pc = pg if private else await store.read(("gu", m.chat.id, u.id))
     sg, sc = pg["stats"], pc["stats"]
-    status = "\n⚔️ <i>сейчас в игре</i>" if u.id in BUSY else ""
-    lines = [f"👤 <b>{me(u)}</b>", f"{rank(pc['rating'])}{status}", DIV,
+    status = " · ⚔️ в игре" if u.id in BUSY else ""
+    frozen = f" · ❄️ {fmt(pg['frozen'])}" if pg["frozen"] else ""
+    lines = [f"👤 <b>{me(u)}</b>{status}", rank(pc["rating"]), DIV,
              pair_line("⭐ Рейтинг", f"<b>{pc['rating']}</b>", f"<b>{pg['rating']}</b>", private),
-             f"💰 Монеты: <b>{fmt(pg['coins'])}</b>" + (f" · ❄️ {fmt(pg['frozen'])}" if pg["frozen"] else ""),
-             f"🔥 Серия: {pg['streak']} · лучшая {pg['best_streak']}", DIV]
+             f"💰 Монеты: <b>{fmt(pg['coins'])}</b>{frozen}",
+             f"🔥 Серия побед: <b>{pg['streak']}</b> (рекорд {pg['best_streak']})", DIV]
     for label, (w, l) in (("🎯 Дуэли", STAT_COLS["duel"]), ("🔫 Рулетка", STAT_COLS["rr"]),
                           ("🎲 Кубик", STAT_COLS["dice"])):
         lines.append(pair_line(label, wl(sc, w, l), wl(sg, w, l), private))
     lines.append(pair_line("📊 Ставки", f"+{fmt(sc['won'])} / −{fmt(sc['lost'])}",
                            f"+{fmt(sg['won'])} / −{fmt(sg['lost'])}", private))
+    lines += [DIV, f"📅 В боте с {fmt_dt(pg['created'])} МСК"]
     if not private:
         lines.append("<i>🌍 — по всем чатам</i>")
     await say(m, "\n".join(lines), markup=kb([close_btn(m.from_user.id)]))
@@ -1564,11 +1701,15 @@ async def profile(m: Message, args: list):
 
 async def top_text(chat_id, col, uid):
     if chat_id is None:
-        rows = [(i, d[col]) for i, d in store.gidx.items()]
+        rows = [(i, d[col]) for i, d in store.gidx.items()
+                if (d["games"] if col == "rating" else d["games"] or d["eco"])]
     else:
         gr = await store.group_ratings(chat_id)
-        rows = list(gr.items()) if col == "rating" else \
-            [(i, store.gidx.get(i, {}).get("coins", 0)) for i in gr]
+        if col == "rating":
+            rows = [(i, v[0]) for i, v in gr.items() if v[1]]
+        else:
+            rows = [(i, store.gidx[i]["coins"]) for i, v in gr.items()
+                    if i in store.gidx and (v[1] or store.gidx[i]["eco"])]
     rows.sort(key=lambda x: (-x[1], x[0]))
     where = "🌍 ГЛОБАЛЬНЫЙ ТОП" if chat_id is None else "🏆 ТОП ЧАТА"
     what = "по рейтингу ⭐" if col == "rating" else "по монетам 💰"
@@ -1579,10 +1720,11 @@ async def top_text(chat_id, col, uid):
         pos = med[n] if n < 3 else f"<code>{n + 1:>2}.</code>"
         lines.append(f"{pos} {public_name(row)} — <b>{fmt(v)}</b>")
     if not rows:
-        lines.append("<i>пока пусто</i>")
+        lines.append("<i>пока пусто — сыграй первую игру</i>")
     lines.append("")
     place = next((n + 1 for n, (i, _) in enumerate(rows) if i == uid), None)
-    lines.append(f"📍 Ты на <b>{place}</b> месте из {len(rows)}" if place else "📍 Тебя пока нет в этом топе")
+    lines.append(f"📍 Ты на <b>{place}</b> месте из {len(rows)}" if place else
+                 "📍 Тебя пока нет в этом топе — сыграй хотя бы одну игру")
     return "\n".join(lines)
 
 
@@ -1814,14 +1956,17 @@ def parse_date(s):
 HELP = {
     "main": f"""🎰 <b>ИГРОВОЙ КЛУБ</b>
 {DIV}
-Три игры один на один, рейтинг и монеты на ставки.
-Купить ничего нельзя — всё решают удача и голова.
+⚔️ <b>Как сыграть</b>
+Ответь на сообщение игрока:
+<code>дуэль 100</code> · <code>рулетка 100</code> · <code>кубик 100</code>
+<i>100 — ставка. Без числа играете на рейтинг.</i>
 
-🎯 <code>дуэль</code> · 🔫 <code>рулетка</code> · 🎲 <code>кубик</code>
+📋 <b>Команды</b>
 👤 <code>профиль</code> · 🏆 <code>топ</code> · 📜 <code>история</code>
-🎁 <code>бонус</code> · 🛠 <code>работа</code>
+🎁 <code>бонус</code> — раз в сутки
+🛠 <code>работа</code> — раз в час
 
-Выбери раздел ниже 👇""",
+Правила каждой игры — кнопками ниже 👇""",
     "pm": f"""🎰 <b>ИГРОВОЙ КЛУБ</b>
 {DIV}
 Играть можно только в группах — добавь меня в чат с друзьями.
@@ -1980,6 +2125,7 @@ async def main():
     logging.basicConfig(level=logging.ERROR, format="%(asctime)s %(levelname)s %(message)s")
     if not TOKEN:
         raise SystemExit("Заполни token в .env")
+    await asyncio.to_thread(move_old_global)
     try:
         res = await asyncio.to_thread(migrate_sync)
     except Exception as e:

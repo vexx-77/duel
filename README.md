@@ -7,7 +7,7 @@
 /app/main.py
 /app/.env        # token, del_time (см. .env.example)
 /app/data/       # статистика пользователей по группам: group_<id>/user_<id>.json
-/app/global/     # users/user_<id>.json (общие данные и личная история), groups/group_<id>.json (история группы)
+/app/data/global/ # users/user_<id>.json (общие данные и личная история), groups/group_<id>.json (история группы)
 ```
 ```
 pip install -r requirements.txt
