@@ -834,22 +834,28 @@ class Cmd(Filter):
         if w[0] in "/!.":
             w = w[1:]
         w = w.split("@")[0]
+        n = 1
+        if len(parts) > 1 and f"{w} {parts[1].lower()}" in self.names:
+            w = f"{w} {parts[1].lower()}"
+            n = 2
         if w not in self.names:
             return False
         now = time.monotonic()
         if now - _last_cmd.get(m.from_user.id, 0) < FLOOD_DELAY:
             return False
         _last_cmd[m.from_user.id] = now
-        return {"args": parts[1:]}
+        return {"args": parts[n:]}
 
 
 def is_cmd(text):
     if not text:
         return False
-    w = text.split()[0].lower()
+    parts = text.split()
+    w = parts[0].lower()
     if w[0] in "/!.":
         w = w[1:]
-    return w.split("@")[0] in ALL_CMDS
+    w = w.split("@")[0]
+    return w in ALL_CMDS or (len(parts) > 1 and f"{w} {parts[1].lower()}" in ALL_CMDS)
 
 
 LOCK: dict[int, bool] = {}
@@ -1014,6 +1020,7 @@ class Game:
     dice: dict = field(default_factory=dict)
     dice_msgs: list = field(default_factory=list)
     result: list = field(default_factory=list)
+    nudges: list = field(default_factory=list)
     log: list = field(default_factory=list)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
@@ -1155,7 +1162,14 @@ async def redraw(g: Game):
         logging.error("Не удалось обновить игру: %s", e)
 
 
+def clear_nudges(g: Game):
+    for mid in g.nudges:
+        bg(_del(g.chat, mid, 0))
+    g.nudges = []
+
+
 def release(g: Game):
+    clear_nudges(g)
     GAMES_LIVE.pop(g.id, None)
     for u in (g.a, g.b):
         if u and BUSY.get(u) == g.id:
@@ -1207,11 +1221,50 @@ async def close_simple(g: Game, text, ttl=None, gone=False):
 
 def arm(g: Game):
     g.ver += 1
+    clear_nudges(g)
     bg(_timeout(g, g.ver, CHALLENGE_TIMEOUT if g.state == "wait" else TURN_TIMEOUT))
 
 
+NUDGE_1 = [
+    "⏳ {m}, у тебя идёт игра — на ход осталась <b>минута</b>.",
+    "👀 {m}, соперник ждёт твоего хода. Осталась <b>минута</b>!",
+    "🕰 {m}, напоминание: игра в разгаре, на ход осталась <b>минута</b>.",
+    "🎯 {m}, твой выход! До технического поражения <b>минута</b>.",
+]
+NUDGE_2 = [
+    "🚨 {m}, время поджимает: <b>15 секунд</b> — и засчитается поражение!",
+    "⏰ {m}, до технического поражения <b>15 секунд</b>. Жми кнопку!",
+    "🔥 {m}, последний шанс: <b>15 секунд</b> на ход!",
+]
+
+
+async def nudge(g: Game, texts):
+    try:
+        s = await bot.send_message(g.chat, random.choice(texts).format(m=g.m(g.turn)),
+                                   message_thread_id=g.thread,
+                                   reply_parameters=ReplyParameters(message_id=g.msg,
+                                                                    allow_sending_without_reply=True))
+    except Exception as e:
+        logging.error("Не удалось отправить напоминание: %s", e)
+        return
+    if g.state == "fight":
+        g.nudges.append(s.message_id)
+    else:
+        bg(_del(g.chat, s.message_id, 0))
+
+
 async def _timeout(g: Game, ver, sec):
-    await asyncio.sleep(sec)
+    spent = 0
+    if g.state == "fight" and g.kind != "dice":
+        for at, texts in ((sec - 60, NUDGE_1), (sec - 15, NUDGE_2)):
+            if at <= spent:
+                continue
+            await asyncio.sleep(at - spent)
+            spent = at
+            if g.ver != ver or g.id not in GAMES_LIVE or g.state != "fight":
+                return
+            await nudge(g, texts)
+    await asyncio.sleep(sec - spent)
     async with g.lock:
         if g.ver != ver or g.id not in GAMES_LIVE:
             return
@@ -1485,7 +1538,7 @@ async def duel_cmd(m: Message, args: list):
     await challenge(m, args, "duel")
 
 
-@r.message(Cmd("рулетка", "roulette", "rr", "рр"))
+@r.message(Cmd("рулетка", "русская рулетка", "роковая рулетка", "русская", "револьвер", "барабан", "roulette", "rr", "рр"))
 async def rr_cmd(m: Message, args: list):
     await challenge(m, args, "rr")
 
