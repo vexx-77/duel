@@ -62,6 +62,7 @@ LOSS_CD = 10
 DICE_ANIM = 4
 DAILY_CD = 24 * 3600
 WORK_CD = 10800
+FLEE_CONFIRM = 5
 TX_FREE_DAY = 500
 TX_FEE = 5
 TX_CD = 300
@@ -892,6 +893,7 @@ class Game:
     result: list = field(default_factory=list)
     nudges: list = field(default_factory=list)
     solo: bool = False
+    flee: dict = field(default_factory=dict)
     shown: str = ""
     bonus: dict = field(default_factory=dict)
     log: list = field(default_factory=list)
@@ -1662,6 +1664,10 @@ async def game_cb(c: CallbackQuery):
                 return await c.answer(NOT_YOURS, show_alert=True)
             if act == "flee":
                 u = c.from_user.id
+                now = time.monotonic()
+                if now - g.flee.get(u, -99) > FLEE_CONFIRM:
+                    g.flee[u] = now
+                    return await c.answer("Чтобы сдаться, нажми кнопку ещё раз в течение 5 секунд.", show_alert=True)
                 await c.answer("Сдача принята")
                 return await finish(g, g.other(u), u, f"🏳 {g.m(u)} сдаётся.")
             if act == "draw":
