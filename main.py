@@ -65,7 +65,8 @@ TURN_TIMEOUT = 180
 LOSS_CD = 10
 DICE_ANIM = 4
 DAILY_CD = 24 * 3600
-WORK_CD = 3600
+WORK_CD = 10800
+WORK_CURVE = ((3, 1.0), (6, 2.3), (9, 3.5), (12, 5.0))
 ELO_K = 3.2
 LOSS_RATIO = 0.6
 FLOOD_DELAY = 1.0
@@ -129,6 +130,8 @@ NOT_YOURS = "Это не твоя кнопка"
 
 bot = None
 BOT_USERNAME = ""
+BOT_ID = 0
+BOT_NAME = "Бот"
 r = Router()
 
 _KEEP = {"️", "︎", "⃣", "‍"}
@@ -196,6 +199,33 @@ def rank(rating):
 
 def fmt_dt(ts):
     return datetime.fromtimestamp(ts, MSK).strftime("%d.%m.%Y %H:%M")
+
+
+def age_text(ts):
+    sec = max(0, int(time.time() - ts))
+    d, h, mi = sec // 86400, sec % 86400 // 3600, sec % 3600 // 60
+    if d < 1:
+        return f"{h}ч., {mi}мин." if h else f"{mi}мин."
+    if d < 14:
+        return f"{d}дн., {h}ч."
+    if d < 30:
+        return f"{d}дн."
+    y, rest = d // 365, d % 365
+    mo, dd = rest // 30, rest % 30
+    parts = [f"{y}г." if y else "", f"{mo}мес." if mo else "", f"{dd}дн." if dd else ""]
+    return ", ".join(p for p in parts if p)
+
+
+def work_mult(elapsed):
+    h = elapsed / 3600
+    pts = WORK_CURVE
+    if h <= pts[0][0]:
+        return 1.0
+    if h >= pts[-1][0]:
+        return pts[-1][1]
+    for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+        if h <= x1:
+            return y0 + (y1 - y0) * (h - x0) / (x1 - x0)
 
 
 def new_stats():
@@ -728,7 +758,7 @@ def rebalance(chat):
 
 
 def track(chat, mid):
-    if not DEL_TIME or not mid or (chat, mid) in META:
+    if not DEL_TIME or not mid or chat > 0 or (chat, mid) in META:
         return
     META[(chat, mid)] = {"delay": None, "extras": [], "task": None}
     TRACK.setdefault(chat, []).append(mid)
@@ -741,7 +771,7 @@ def unschedule(chat, mid):
 
 
 def schedule(chat, mid, delay, extras=None):
-    if not DEL_TIME or not mid:
+    if not DEL_TIME or not mid or chat > 0:
         return
     track(chat, mid)
     m = META[(chat, mid)]
@@ -762,6 +792,8 @@ def bump(chat, mid):
 
 
 def mention(uid, name):
+    if uid == BOT_ID:
+        return f"🤖 <b>{esc(name)}</b>"
     return f'<a href="tg://user?id={uid}">{esc(name)}</a>'
 
 
@@ -1021,6 +1053,7 @@ class Game:
     dice_msgs: list = field(default_factory=list)
     result: list = field(default_factory=list)
     nudges: list = field(default_factory=list)
+    solo: bool = False
     log: list = field(default_factory=list)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
@@ -1070,16 +1103,22 @@ def rr_pull(g: Game) -> bool:
 
 
 def player_line(g: Game, u, color):
-    rating = g.ra if u == g.a else g.rb
+    if g.solo:
+        rating = None
+    else:
+        rating = g.ra if u == g.a else g.rb
     extra = ""
     if g.kind == "rr" and g.state == "fight" and g.spins.get(u, 0):
         extra = " · 🔄"
     if g.kind == "dice" and u in g.dice:
         extra = f" · 🎲 <b>{g.dice[u]}</b>"
-    return f"{color} {g.m(u)} · ⭐{rating}{extra}"
+    star = f" · ⭐{rating}" if rating is not None else ""
+    return f"{color} {g.m(u)}{star}{extra}"
 
 
 def head_line(g: Game):
+    if g.solo:
+        return f"{g.title()} · 🤖 тренировка"
     if not g.stake:
         return f"{g.title()} · ⭐ на рейтинг"
     bank = g.stake * 2 if g.state != "wait" else g.stake
@@ -1223,6 +1262,11 @@ def arm(g: Game):
     g.ver += 1
     clear_nudges(g)
     bg(_timeout(g, g.ver, CHALLENGE_TIMEOUT if g.state == "wait" else TURN_TIMEOUT))
+    if g.state == "fight" and g.kind != "dice":
+        if g.solo and g.turn == BOT_ID:
+            bg(bot_turn(g, g.ver))
+        else:
+            bg(_alert(g, g.ver, TURN_TIMEOUT - 60, NUDGE_1, (45, NUDGE_2)))
 
 
 NUDGE_1 = [
@@ -1253,18 +1297,17 @@ async def nudge(g: Game, texts):
         bg(_del(g.chat, s.message_id, 0))
 
 
+async def _alert(g: Game, ver, delay, texts, nxt=None):
+    await asyncio.sleep(delay)
+    if g.ver != ver or g.id not in GAMES_LIVE or g.state != "fight":
+        return
+    await nudge(g, texts)
+    if nxt and g.ver == ver:
+        bg(_alert(g, ver, *nxt))
+
+
 async def _timeout(g: Game, ver, sec):
-    spent = 0
-    if g.state == "fight" and g.kind != "dice":
-        for at, texts in ((sec - 60, NUDGE_1), (sec - 15, NUDGE_2)):
-            if at <= spent:
-                continue
-            await asyncio.sleep(at - spent)
-            spent = at
-            if g.ver != ver or g.id not in GAMES_LIVE or g.state != "fight":
-                return
-            await nudge(g, texts)
-    await asyncio.sleep(sec - spent)
+    await asyncio.sleep(sec)
     async with g.lock:
         if g.ver != ver or g.id not in GAMES_LIVE:
             return
@@ -1292,7 +1335,21 @@ def delta_text(dc, dg, sign):
     return s if dc == dg else f"{s} · 🌍 {sign}{dg}"
 
 
+async def finish_solo(g: Game, w, l, why):
+    g.state = "done"
+    g.ver += 1
+    g.log.append(why)
+    g.result = [f"🏆 <b>Победа:</b> {g.m(w)}", f"💀 <b>Поражение:</b> {g.m(l)}",
+                "<i>Тренировка: рейтинг и статистика не меняются</i>"]
+    release(g)
+    drop_dice(g, 2)
+    await redraw(g)
+    schedule(g.chat, g.msg, RESULT_TTL, [g.cmd])
+
+
 async def finish(g: Game, w, l, why):
+    if g.solo:
+        return await finish_solo(g, w, l, why)
     g.state = "done"
     g.ver += 1
     g.log.append(why)
@@ -1343,6 +1400,12 @@ async def finish(g: Game, w, l, why):
 
 
 async def end_draw(g: Game):
+    if g.solo:
+        g.state = "done"
+        g.ver += 1
+        release(g)
+        drop_dice(g)
+        return
     g.state = "done"
     g.ver += 1
     entry = {"id": secrets.token_hex(6), "t": time.time(), "k": g.kind, "c": g.chat, "w": 0,
@@ -1440,7 +1503,64 @@ def add_to_group_kb():
 BUSY_MARK = "__busy__"
 
 
+class FakeCb:
+    async def answer(self, *a, **k):
+        pass
+
+
+async def bot_turn(g: Game, ver):
+    await asyncio.sleep(random.uniform(1.5, 3))
+    async with g.lock:
+        if g.ver != ver or g.state != "fight" or g.turn != BOT_ID:
+            return
+        c = FakeCb()
+        if g.kind == "duel":
+            if g.aim.get(BOT_ID, 0) < DUEL_MAX_AIM and random.random() < 0.4:
+                return await on_duel(c, g, "aim", BOT_ID)
+            return await on_duel(c, g, "shot", BOT_ID)
+        if g.kind == "rr":
+            if g.must_self:
+                return await on_rr(c, g, "self", BOT_ID)
+            if g.spins.get(BOT_ID, 0) and random.random() < 0.25:
+                return await on_rr(c, g, "spin", BOT_ID)
+            return await on_rr(c, g, "opp", BOT_ID)
+
+
+async def make_solo(chat_id, thread, user, kind, cmd_msg):
+    if user.id in BUSY:
+        return BUSY_MARK
+    g = Game(id=next(SEQ), kind=kind, chat=chat_id, a=user.id, an=clean_name(user.full_name), b=BOT_ID,
+             bn=BOT_NAME, stake=0, thread=thread, cmd=cmd_msg, solo=True, state="fight")
+    g.turn = random.choice([g.a, g.b])
+    if kind == "rr":
+        rr_spin(g)
+        g.spins = {g.a: RR_SPINS, g.b: RR_SPINS}
+        g.log.append(f"🛢 Один патрон, {RR_CHAMBERS} гнёзд. Барабан раскручен.")
+        g.log.append(f"🪙 Жребий: револьвер у {g.m(g.turn)}")
+    elif kind == "dice":
+        g.log.append("🎲 Бросаем по очереди, у кого больше — тот и победил")
+    else:
+        g.log.append(f"🪙 Жребий: первым стреляет {g.m(g.turn)}")
+    GAMES_LIVE[g.id] = g
+    BUSY[user.id] = g.id
+    try:
+        s = await bot.send_message(chat_id, game_text(g), reply_markup=game_kb(g), message_thread_id=thread)
+    except Exception as e:
+        logging.error("Не удалось отправить игру: %s", e)
+        release(g)
+        return "не получилось начать игру, попробуй ещё раз."
+    g.msg = s.message_id
+    track(chat_id, g.msg)
+    if kind == "dice":
+        bg(dice_flow(g))
+    else:
+        arm(g)
+    return None
+
+
 async def make_game(chat_id, thread, user, kind, tid, tname, stake, cmd_msg):
+    if tid == BOT_ID:
+        return await make_solo(chat_id, thread, user, kind, cmd_msg)
     if user.id in BUSY:
         return BUSY_MARK
     BUSY[user.id] = -1
@@ -1497,11 +1617,26 @@ async def busy_prompt(m: Message, kind, tid, tname, stake):
 
 
 async def challenge(m: Message, args: list, kind: str):
-    if is_private(m.chat):
-        return await say(m, f"🎮 <b>Игры работают только в группах</b>\n{DIV}\n"
-                            "Добавь меня в чат с друзьями — и вызывай их на игру.",
+    words = {"соло", "solo", "бот", "bot"}
+    if BOT_USERNAME:
+        words.add("@" + BOT_USERNAME.lower())
+    solo = any(a.lower() in words for a in args)
+    rp = m.reply_to_message
+    if rp and rp.from_user and rp.from_user.id == BOT_ID:
+        solo = True
+    if is_private(m.chat) and not solo:
+        return await say(m, f"🎮 <b>Игры с людьми работают только в группах</b>\n{DIV}\n"
+                            "Добавь меня в чат с друзьями — или сыграй со мной: "
+                            f"<code>{ {'duel': 'дуэль', 'rr': 'рулетка', 'dice': 'кубик'}[kind] } соло</code>",
                          markup=add_to_group_kb())
     u = m.from_user
+    if solo:
+        res = await make_game(m.chat.id, th(m), u, kind, BOT_ID, BOT_NAME, 0, m.message_id)
+        if res == BUSY_MARK:
+            return await busy_prompt(m, kind, BOT_ID, BOT_NAME, 0)
+        if res:
+            return await err(m, res)
+        return
     if u.id not in BUSY and (w := loss_wait(u.id)) > 0:
         return await err(m, f"после поражения короткая пауза — ещё {int(w) + 1} сек.")
     tid = tname = None
@@ -1533,7 +1668,7 @@ async def challenge(m: Message, args: list, kind: str):
         return await err(m, res)
 
 
-@r.message(Cmd("дуэль", "duel", "дуель", "вызов"))
+@r.message(Cmd("дуэль", "duel", "дуель", "вызов", "дд"))
 async def duel_cmd(m: Message, args: list):
     await challenge(m, args, "duel")
 
@@ -1543,7 +1678,7 @@ async def rr_cmd(m: Message, args: list):
     await challenge(m, args, "rr")
 
 
-@r.message(Cmd("кубик", "кости", "dice", "куб"))
+@r.message(Cmd("кубик", "кости", "dice", "куб", "кк"))
 async def dice_cmd(m: Message, args: list):
     await challenge(m, args, "dice")
 
@@ -1732,12 +1867,21 @@ async def profile(m: Message, args: list):
     rep = m.reply_to_message
     u = rep.from_user if (not private and rep and rep.from_user and not rep.from_user.is_bot
                           and not is_junk_id(rep.from_user.id) and not rep.forum_topic_created) else m.from_user
-    if u.id != m.from_user.id:
+    uid, label = u.id, me(u)
+    for a in args:
+        if a.startswith("@"):
+            tid = store.by_username(a[1:])
+            if not tid:
+                return await err(m, "не знаю такого игрока — пусть сначала напишет что-нибудь в чат.")
+            uid = tid
+            label = mention(tid, (await store.read(("u", tid)))["name"])
+            break
+    if uid == u.id and u.id != m.from_user.id:
         await ensure(u, m.chat)
-    pg = await store.read(("u", u.id))
-    pc = pg if private else await store.read(("gu", m.chat.id, u.id))
+    pg = await store.read(("u", uid))
+    pc = pg if private else await store.read(("gu", m.chat.id, uid))
     sg, sc = pg["stats"], pc["stats"]
-    status = " · ⚔️ в игре" if u.id in BUSY else ""
+    status = " · ⚔️ в игре" if uid in BUSY else ""
     frozen = f" · ❄️ {fmt(pg['frozen'])}" if pg["frozen"] else ""
     main_block = [pair_line("⭐ Рейтинг", f"<b>{pc['rating']}</b>", f"<b>{pg['rating']}</b>", private),
                   f"💰 Монеты: <b>{fmt(pg['coins'])}</b>{frozen}",
@@ -1747,10 +1891,10 @@ async def profile(m: Message, args: list):
                                         ("🎲 Кубик", STAT_COLS["dice"]))]
     stat_block.append(pair_line("📊 Ставки", f"+{fmt(sc['won'])} / −{fmt(sc['lost'])}",
                                 f"+{fmt(sg['won'])} / −{fmt(sg['lost'])}", private))
-    lines = [f"👤 <b>{me(u)}</b>{status}", f"<b>{rank(pc['rating'])}</b>", DIV,
+    lines = [f"👤 <b>{label}</b>{status}", f"<b>{rank(pc['rating'])}</b>", DIV,
              "<blockquote>" + "\n".join(main_block) + "</blockquote>",
              "<blockquote>" + "\n".join(stat_block) + "</blockquote>",
-             f"📅 В боте с <b>{fmt_dt(pg['created'])}</b> МСК"]
+             f"📅 В боте с <b>{fmt_dt(pg['created'])}</b> МСК ({age_text(pg['created'])})"]
     if not private:
         lines.append("<i>🌍 — по всем чатам</i>")
     await say(m, "\n".join(lines), markup=kb([close_btn(m.from_user.id)]))
@@ -1840,15 +1984,21 @@ async def work(m: Message, args: list):
     uid = m.from_user.id
     job, lo, hi = random.choice(JOBS)
     amt = random.randint(lo, hi)
+    mult = 1.0
     async with store.tx(("u", uid)) as t:
-        wait = WORK_CD - (time.time() - t.r(("u", uid))["last_work"])
+        last = t.r(("u", uid))["last_work"]
+        wait = WORK_CD - (time.time() - last)
         if wait <= 0:
+            if last:
+                mult = work_mult(time.time() - last)
+            amt = round(amt * mult)
             p = t.w(("u", uid))
             p["coins"] += amt
             p["last_work"] = time.time()
     if wait > 0:
         return await err(m, f"до следующей работы — {left(wait)}.")
-    await say(m, f"🛠 {me(m.from_user)} · {job} · <b>+{amt}</b> 💰")
+    bonus = f" · ×{mult:.1f}".replace(".", ",") if mult >= 1.05 else ""
+    await say(m, f"🛠 {me(m.from_user)} · {job} · <b>+{amt}</b> 💰{bonus}")
 
 
 def onoff(v):
@@ -2171,7 +2321,7 @@ async def shutdown():
 
 
 async def main():
-    global bot, BOT_USERNAME
+    global bot, BOT_USERNAME, BOT_ID
     logging.basicConfig(level=logging.ERROR, format="%(asctime)s %(levelname)s %(message)s")
     if not TOKEN:
         raise SystemExit("Заполни token в .env")
@@ -2189,7 +2339,9 @@ async def main():
     dp.callback_query.outer_middleware(Gate())
     dp.include_router(r)
     try:
-        BOT_USERNAME = (await bot.get_me()).username or ""
+        _me = await bot.get_me()
+        BOT_USERNAME = _me.username or ""
+        BOT_ID = _me.id
         common = [
             BotCommand(command="profile", description="👤 Профиль"),
             BotCommand(command="top", description="🏆 Топ"),
