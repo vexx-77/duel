@@ -1838,7 +1838,7 @@ async def rr_cmd(m: Message, args: list):
     await challenge(m, args, "rr")
 
 
-@r.message(Cmd("кубик", "кости", "dice", "куб", "кк"))
+@r.message(Cmd("кубик", "кубики", "кубы", "кости", "dice", "куб", "кк"))
 async def dice_cmd(m: Message, args: list):
     await challenge(m, args, "dice")
 
