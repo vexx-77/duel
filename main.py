@@ -1,5 +1,4 @@
 import asyncio
-import glob
 import html
 import itertools
 import json
@@ -8,8 +7,6 @@ import os
 import random
 import re
 import secrets
-import shutil
-import sqlite3
 import time
 import unicodedata
 from contextlib import suppress
@@ -29,7 +26,6 @@ from aiogram.types import (BotCommand, BotCommandScopeAllGroupChats, BotCommandS
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(BASE_DIR, "data")
-OLD_GLOBAL_DIR = os.path.join(BASE_DIR, "global")
 GLOBAL_DIR = os.path.join(DATA_DIR, "global")
 USERS_DIR = os.path.join(GLOBAL_DIR, "users")
 GROUPS_DIR = os.path.join(GLOBAL_DIR, "groups")
@@ -238,48 +234,11 @@ def default(kind, ids):
         return {"v": 2, "id": ids[0], "name": "?", "uname": "", "unames": [], "coins": START_COINS,
                 "rating": START_RATING, "streak": 0, "best_streak": 0, "last_daily": 0.0, "last_work": 0.0,
                 "hide_link": False, "anon": False, "frozen": 0, "stats": new_stats(), "history": [],
-                "legacy": None, "created": now}
+                "created": now}
     if kind == "gu":
         return {"v": 2, "gid": ids[0], "id": ids[1], "rating": START_RATING, "stats": new_stats(),
                 "created": now}
     return {"v": 2, "id": ids[0], "title": "", "history": [], "created": now}
-
-
-def _sc(x):
-    if isinstance(x, (int, float)) and not isinstance(x, bool):
-        return max(0, round(x / 10))
-    return x
-
-
-def _scd(x):
-    if not isinstance(x, (int, float)) or isinstance(x, bool) or x == 0:
-        return x
-    v = round(x / 10)
-    return v if v else (1 if x > 0 else -1)
-
-
-def upgrade_v2(data):
-    d = dict(data)
-    if "rating" in d:
-        d["rating"] = _sc(d["rating"])
-    leg = d.get("legacy")
-    if isinstance(leg, dict) and "rating" in leg:
-        d["legacy"] = {**leg, "rating": _sc(leg["rating"])}
-    if isinstance(d.get("history"), list):
-        hist = []
-        for e in d["history"]:
-            if isinstance(e, dict) and isinstance(e.get("p"), list):
-                e = dict(e)
-                e["p"] = [[p[0], _scd(p[1]), _scd(p[2]), *p[3:]] if isinstance(p, list) and len(p) >= 3 else p
-                          for p in e["p"]]
-            hist.append(e)
-        d["history"] = hist
-    return d
-
-
-def rt(d):
-    v = d.get("rating")
-    return _sc(int(v)) if v is not None else START_RATING
 
 
 def games_of(stats):
@@ -298,9 +257,6 @@ def is_junk(obj):
 def normalize(kind, data, ids):
     if not isinstance(data, dict):
         raise ValueError("not a dict")
-    ver = data.get("v") if isinstance(data.get("v"), int) else 1
-    if ver < 2:
-        data = upgrade_v2(data)
     base = default(kind, ids)
     for k, dv in base.items():
         if k not in data:
@@ -326,8 +282,6 @@ def normalize(kind, data, ids):
         elif k == "history":
             if isinstance(v, list):
                 base[k] = [e for e in v if isinstance(e, dict) and "p" in e and "t" in e]
-        elif k == "legacy":
-            base[k] = v if isinstance(v, dict) else None
     base["v"] = 2
     for k in ("coins", "frozen", "rating", "streak", "best_streak"):
         if k in base:
@@ -541,12 +495,9 @@ class Store:
                 with suppress(OSError):
                     os.remove(path)
                 continue
-            old = isinstance(raw, dict) and (raw.get("v") if isinstance(raw.get("v"), int) else 1) < 2
             if obj["frozen"] > 0:
                 obj["coins"] += obj["frozen"]
                 obj["frozen"] = 0
-                old = True
-            if old:
                 write_atomic(path, obj)
             out.append(obj)
         for dn in os.listdir(DATA_DIR):
@@ -592,123 +543,6 @@ class Store:
 
 
 store = Store()
-
-
-def move_old_global():
-    if not os.path.isdir(OLD_GLOBAL_DIR):
-        return
-    for sub in ("users", "groups"):
-        src, dst = os.path.join(OLD_GLOBAL_DIR, sub), os.path.join(GLOBAL_DIR, sub)
-        if not os.path.isdir(src):
-            continue
-        os.makedirs(dst, exist_ok=True)
-        for fn in os.listdir(src):
-            t = os.path.join(dst, fn)
-            if not os.path.exists(t):
-                shutil.move(os.path.join(src, fn), t)
-        with suppress(OSError):
-            os.rmdir(src)
-    with suppress(OSError):
-        os.rmdir(OLD_GLOBAL_DIR)
-
-
-def migrate_sync():
-    paths = sorted(glob.glob(os.path.join(DATA_DIR, "*.db")))
-    if not paths:
-        return None
-    bdir = os.path.join(DATA_DIR, "backup_sqlite_" + time.strftime("%Y%m%d-%H%M%S"))
-    os.makedirs(bdir, exist_ok=True)
-
-    def ro(p):
-        con = sqlite3.connect(Path(p).resolve().as_uri() + "?mode=ro", uri=True)
-        con.row_factory = sqlite3.Row
-        return con
-
-    for p in paths:
-        src = ro(p)
-        dst = sqlite3.connect(os.path.join(bdir, os.path.basename(p)))
-        src.backup(dst)
-        dst.close()
-        src.close()
-
-    def rows(p):
-        con = ro(p)
-        try:
-            return [dict(x) for x in con.execute("SELECT * FROM users")]
-        except sqlite3.OperationalError:
-            return []
-        finally:
-            con.close()
-
-    colmap = {"duel_w": "wins", "duel_l": "losses", "rr_w": "rr_wins", "rr_l": "rr_losses",
-              "dice_w": "dice_wins", "dice_l": "dice_losses", "won": "won", "lost": "lost"}
-
-    def stats_of(d):
-        return {k: int(d.get(c) or 0) for k, c in colmap.items()}
-
-    def to_user(d):
-        un = (d.get("uname") or d.get("username") or "").lower()
-        names = [x for x in str(d.get("unames") or "").split(",") if x] or ([un] if un else [])
-        u = default("u", (int(d["id"]),))
-        u.update(name=clean_name(d.get("name") or "?"), uname=un, unames=names,
-                 coins=int(d.get("coins") or 0), rating=rt(d),
-                 streak=int(d.get("streak") or 0), best_streak=int(d.get("best_streak") or 0),
-                 last_daily=float(d.get("last_daily") or 0), last_work=float(d.get("last_work") or 0),
-                 hide_link=bool(d.get("hide_link")), anon=bool(d.get("anon")), stats=stats_of(d))
-        return u
-
-    users, gusers, claimed = {}, {}, 0
-    gl = os.path.join(DATA_DIR, "global.db")
-    if gl in paths:
-        for d in rows(gl):
-            users[int(d["id"])] = to_user(d)
-    legacy = os.path.join(DATA_DIR, "game.db")
-    if legacy in paths:
-        for d in rows(legacy):
-            uid = int(d["id"])
-            if uid in users:
-                continue
-            u = to_user(d)
-            u["legacy"] = {"rating": u["rating"], "stats": dict(u["stats"])}
-            users[uid] = u
-            claimed += 1
-    for p in paths:
-        m = re.fullmatch(r"chat_(-?\d+)\.db", os.path.basename(p))
-        if not m:
-            continue
-        gid = int(m.group(1))
-        for d in rows(p):
-            uid = int(d["id"])
-            gu = default("gu", (gid, uid))
-            gu.update(rating=rt(d), stats=stats_of(d))
-            gusers[(gid, uid)] = gu
-            if uid in users:
-                users[uid]["legacy"] = None
-            else:
-                users[uid] = default("u", (uid,))
-    for uid, u in users.items():
-        write_atomic(p_user(uid), u)
-    for (gid, uid), gu in gusers.items():
-        write_atomic(p_gu(gid, uid), gu)
-    for gid in {g for g, _ in gusers}:
-        if not os.path.exists(p_group(gid)):
-            write_atomic(p_group(gid), default("g", (gid,)))
-    coins_src = sum(u["coins"] for u in users.values())
-    coins_dst = 0
-    for uid, u in users.items():
-        obj, fresh = load_entity(p_user(uid), "u", (uid,))
-        if fresh or obj["coins"] != u["coins"] or obj["rating"] != u["rating"] or obj["stats"] != u["stats"]:
-            raise RuntimeError(f"Проверка миграции не пройдена для пользователя {uid}")
-        coins_dst += obj["coins"]
-    for (gid, uid), gu in gusers.items():
-        obj, fresh = load_entity(p_gu(gid, uid), "gu", (gid, uid))
-        if fresh or obj["rating"] != gu["rating"] or obj["stats"] != gu["stats"]:
-            raise RuntimeError(f"Проверка миграции не пройдена для {uid} в группе {gid}")
-    if coins_src != coins_dst:
-        raise RuntimeError("Проверка миграции не пройдена: сумма монет не совпала")
-    for p in paths:
-        os.replace(p, p + ".migrated")
-    return len(users), len({g for g, _ in gusers}), claimed, bdir
 
 
 _tasks = set()
@@ -938,16 +772,9 @@ async def ensure(u, chat=None):
             upd["unames"] = [cur] if cur else []
             _uname_checked.pop(u.id, None)
         if cid:
-            gu_new = ("gu", cid, u.id) in t.dirty
             grp = t.r(("g", cid))
             if chat.title and grp["title"] != chat.title:
                 t.w(("g", cid))["title"] = chat.title
-            leg = g.get("legacy")
-            if gu_new and leg:
-                gu = t.w(("gu", cid, u.id))
-                gu["rating"] = int(leg.get("rating") or START_RATING)
-                gu["stats"] = {k: int((leg.get("stats") or {}).get(k) or 0) for k in STAT_KEYS}
-                upd["legacy"] = None
         if upd:
             t.w(("u", u.id)).update(upd)
     _known[key] = (sig, now)
@@ -1054,8 +881,6 @@ class Game:
     result: list = field(default_factory=list)
     nudges: list = field(default_factory=list)
     solo: bool = False
-    said: dict = field(default_factory=dict)
-    tell: asyncio.Lock = field(default_factory=asyncio.Lock)
     log: list = field(default_factory=list)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
@@ -1074,61 +899,6 @@ class Game:
 
 
 
-BOT_SAY = {
-    "p_spin_full": ["Перекрут на ровном месте? Ну-ну, суеверие.", "Все шесть гнёзд целы, а ты всё равно крутишь. Любопытно.",
-                    "Зачем крутить, когда ничего ещё не потеряно? Нервы?", "Барабан и так полный. Но это твоё право.",
-                    "Перекрут без повода — стиль уверенного игрока. Или нет."],
-    "p_spin_late": ["Столько щелчков позади, а ты сбрасываешь прогресс. Смело.", "Перекрут после череды щелчков — расчёт или паника?",
-                    "Вот это нервы: удача была на твоей стороне, а ты всё обнуляешь.", "Я бы так не рискнул, но интересно."],
-    "b_full": ["Шесть гнёзд, шанс невелик. Рискну.", "Спокойно, пока всё 1 к 6.", "Барабан полный, нервы в порядке.",
-               "Начнём с чистого барабана."],
-    "sure_spin": ["Могу выиграть одним выстрелом в тебя, но так скучно. Лучше перекручу — пусть будет интереснее.",
-                  "Одно гнездо и выстрел почти в руках. Только зачем так быстро? Перекручиваю.",
-                  "Победа лежит на ладони, но я люблю драму. Барабан, раскрутись!",
-                  "Исход очевиден, а значит, неинтересен. Перекручиваю.",
-                  "Мог бы закончить прямо сейчас. Но давай продлим удовольствие."],
-    "sure_nospin": ["Ну тут всё очевидно. Прости.", "Перекруты кончились, гнездо одно. Математика, ничего личного.",
-                    "Без вариантов: стреляю в тебя.", "Один патрон, одно гнездо — ничего не поделать.",
-                    "Всё предрешено. Целюсь."],
-    "doom_spin": ["Одно гнездо и оно моё? Нет уж, перекручиваю!", "Судьба смотрит на меня. Спасибо, перекрут.",
-                  "Здесь мне делать нечего. Крутим барабан заново!", "Это гнездо мне не нравится. Перекрутим."],
-    "doom_self": ["Перекрутов нет, патрон мой. Ну, была не была…", "Кажется, это конец. Красиво было.",
-                  "Ох. Тут всего одно гнездо, и оно мне не друг.", "Судьба решила. Держи кулачки… то есть держи револьвер."],
-    "b_opp_click": ["Щёлк. Ты в рубашке родился.", "Не повезло тебе. В смысле, повезло. Запутался.",
-                    "Щёлк. Теперь мой висок, да…", "Пусто. Надо же."],
-    "b_self_ok": ["Фух. Мимо. Твой ход.", "Сердце не бьётся, но всё равно приятно.", "Пронесло. Повторять не хочется.",
-                  "Ещё живой. Твоя очередь."],
-    "p_self_ok": ["Нервы стальные. Или просто повезло.", "Щёлк, и ты с нами. Приятно.", "Пронесло — но барабан короче."],
-    "p_aim": ["Прицеливаешься? Я тоже умею.", "Руки не дрожат? Проверим.", "Тщательно целишься. Мне нравится.",
-              "Хороший подход: целиться надо."],
-    "p_aim_max": ["Дальше целиться некуда. Стреляй уже.", "Точность на максимуме. Чего ждёшь?",
-                  "Больше прицела не будет. Давай."],
-    "b_aim": ["Секунду… ловлю в прицел.", "Затаил дыхание.", "Чуть левее… вот так.", "Не спеши, не спеши…"],
-    "b_noaim": ["Без прицела, на глазок!", "Интуиция подсказывает стрелять.", "Некогда целиться, стреляю!",
-                "На удачу."],
-    "b_miss": ["Мимо… ветер подул, честное слово.", "Пуля слегка свернула. Бывает.", "Промах. Это вообще-то был прицельный.",
-               "Эх, чуть-чуть не хватило."],
-    "p_miss": ["Это даже не рядом.", "Дыши ровнее.", "Мимо. Бывает у лучших.", "Пуля улетела в молоко."],
-    "d_six": ["Шестёрка. Красота.", "Максимум. Попробуй побить.", "Шесть! Кубик сегодня на моей стороне.",
-              "Выше уже некуда."],
-    "d_one": ["Единица. Я ничего не говорил.", "Кубик меня предал.", "Один… ну, зато скромно.",
-              "Бывает. Теперь вся надежда на тебя."],
-    "dp_six": ["Ого, шесть! Придётся постараться.", "Максимум на кубике — уважаю.", "Шестёрка — сильный ход."],
-    "dp_one": ["Единица… сочувствую.", "Ой. Бывает и такое.", "Один — это больно. Но шанс ещё есть."],
-    "d_tie": ["Равенство? Давай ещё раз, мне интересно.", "Одинаково выпало. Бросаем снова.",
-              "Ничья — самое скучное, что есть. Переигрываем."],
-    "win_duel": ["Меткий выстрел, ничего личного.", "Лёгкая тренировка. Приходи ещё.", "Точно в цель. Реванш?"],
-    "lose_duel": ["Ты метко стреляешь. Признаю поражение.", "Хорошо ходишь. Реванш?", "Попал. Уважаю."],
-    "win_rr": ["Барабан сегодня был за меня.", "Тренировка закончена. Хочешь реванш — скажи.", "Повезло. Но это тоже навык."],
-    "lose_rr": ["Ну всё, это было красиво.", "Подстроено… шучу, это просто рандом.", "Барабан не обманешь. Реванш?"],
-    "win_dice": ["Кубики сегодня за меня.", "Ничего, повезёт в следующий раз.", "Сегодня кость легла в мою пользу."],
-    "lose_dice": ["Тут пас, твоя взяла.", "Кубик решил за тебя. Хороший бросок.", "Победа твоя, заслуженно."],
-    "flee": ["Сдаёшься? Ладно, я не злопамятный.", "Бывает. Запускай новую.", "Отступление — тоже стратегия."],
-    "timeout": ["Время вышло, а ход так и не сделан.", "Я ждал-ждал… засчитываю поражение.",
-                "Таймер сильнее нас всех."],
-    "wait": ["Я подожду, у меня время есть.", "Не торопись, я никуда не ухожу.", "Думай спокойно… но не слишком долго."],
-}
-
 OFFER = [
     "{m}, пока никто не откликнулся. Может, сыграем с тобой вдвоём?",
     "{m}, желающих нет, зато есть я. Составить компанию?",
@@ -1138,41 +908,6 @@ OFFER = [
 ]
 OFFER_AT = 240
 
-
-def pick(g, key, p=0.4):
-    if random.random() > p:
-        return None
-    pool = BOT_SAY[key]
-    used = g.said.setdefault(key, [])
-    fresh = [x for x in pool if x not in used]
-    if not fresh:
-        last = used[-1] if used else None
-        used.clear()
-        fresh = [x for x in pool if x != last] or pool
-    ph = random.choice(fresh)
-    used.append(ph)
-    return ph
-
-
-async def _tell(g: Game, ph):
-    async with g.tell:
-        if not g.msg:
-            return
-        try:
-            s = await bot.send_message(g.chat, f"🤖 «{ph}»", message_thread_id=g.thread, disable_notification=True,
-                                       reply_parameters=ReplyParameters(message_id=g.msg,
-                                                                        allow_sending_without_reply=True))
-        except Exception as e:
-            logging.error("Не удалось отправить реплику бота: %s", e)
-            return
-        schedule(s.chat.id, s.message_id, INFO_TTL)
-
-
-def bsay(g, key, p=0.4):
-    if g.solo:
-        ph = pick(g, key, p)
-        if ph:
-            bg(_tell(g, ph))
 
 GAMES_LIVE: dict[int, Game] = {}
 BUSY: dict[int, int] = {}
@@ -1391,8 +1126,6 @@ async def nudge(g: Game, texts, ver):
     if g.ver != ver or g.state != "fight":
         return
     text = random.choice(texts).format(m=g.m(g.turn))
-    if g.solo and texts is NUDGE_1 and (ph := pick(g, "wait", 1)):
-        text += f"\n🤖 «{ph}»"
     try:
         s = await bot.send_message(g.chat, text,
                                    message_thread_id=g.thread,
@@ -1470,14 +1203,6 @@ async def finish_solo(g: Game, w, l, why):
     g.log.append(why)
     g.result = [f"🏆 <b>Победа:</b> {g.m(w)}", f"💀 <b>Поражение:</b> {g.m(l)}",
                 "<i>Тренировка: рейтинг и статистика не меняются</i>"]
-    if why.startswith("🏳") and l == g.a:
-        ph = pick(g, "flee", 1)
-    elif why.startswith("⌛") and l == g.a:
-        ph = pick(g, "timeout", 1)
-    else:
-        ph = pick(g, ("win_" if w == BOT_ID else "lose_") + g.kind, 0.8)
-    if ph:
-        bg(_tell(g, ph))
     release(g)
     drop_dice(g, 2)
     await redraw(g)
@@ -1609,13 +1334,10 @@ async def dice_flow(g: Game):
                     return
                 vals[u] = g.dice[u] = s.dice.value
                 g.log.append(f"🎲 {g.m(u)} выбрасывает <b>{s.dice.value}</b>")
-                if s.dice.value in (1, 6):
-                    bsay(g, ("d_" if u == BOT_ID else "dp_") + ("six" if s.dice.value == 6 else "one"), 0.6)
                 await redraw(g)
             if vals[g.a] != vals[g.b]:
                 break
             g.log.append("🤝 Ничья — перебрасываем")
-            bsay(g, "d_tie", 0.6)
             g.dice = {}
             await redraw(g)
             await asyncio.sleep(1.5)
@@ -1657,21 +1379,15 @@ async def bot_turn(g: Game, ver):
         if g.kind == "duel":
             if g.aim.get(BOT_ID, 0) < DUEL_MAX_AIM and random.random() < 0.4:
                 return await on_duel(c, g, "aim", BOT_ID)
-            if g.aim.get(BOT_ID, 0) == 0:
-                bsay(g, "b_noaim", 0.35)
             return await on_duel(c, g, "shot", BOT_ID)
         if g.kind == "rr":
             left, can_spin = rr_left(g), g.spins.get(BOT_ID, 0) > 0
             if g.must_self:
                 if left == 1:
-                    bsay(g, "doom_spin" if can_spin else "doom_self", 1)
                     return await on_rr(c, g, "spin" if can_spin else "self", BOT_ID)
                 return await on_rr(c, g, "self", BOT_ID)
             if left == 1:
-                bsay(g, "sure_spin" if can_spin else "sure_nospin", 1)
                 return await on_rr(c, g, "spin" if can_spin else "opp", BOT_ID)
-            if g.pulls == 0:
-                bsay(g, "b_full", 0.4)
             if can_spin and random.random() < 0.25:
                 return await on_rr(c, g, "spin", BOT_ID)
             return await on_rr(c, g, "opp", BOT_ID)
@@ -1978,7 +1694,6 @@ async def on_duel(c: CallbackQuery, g: Game, act, u):
             return await c.answer("Точнее уже некуда — стреляй", show_alert=True)
         g.aim[u] = g.aim.get(u, 0) + 1
         g.log.append(f"🔭 {g.m(u)} целится… (+{DUEL_AIM}%)")
-        bsay(g, "b_aim" if u == BOT_ID else ("p_aim_max" if g.aim[u] >= DUEL_MAX_AIM else "p_aim"), 0.4)
     elif act == "shot":
         p = duel_chance(g, u)
         g.aim[u] = 0
@@ -1986,7 +1701,6 @@ async def on_duel(c: CallbackQuery, g: Game, act, u):
             await c.answer("Есть попадание!")
             return await finish(g, u, en, f"💥 {g.m(u)} попадает! ({p}%)")
         g.log.append("💨 " + random.choice(DUEL_MISS).format(g.m(u)))
-        bsay(g, "b_miss" if u == BOT_ID else "p_miss", 0.4)
     else:
         return await c.answer()
     g.rnd += 1
@@ -2002,9 +1716,6 @@ async def on_rr(c: CallbackQuery, g: Game, act, u):
         if not g.spins.get(u, 0):
             return await c.answer("Перекрут уже потрачен", show_alert=True)
         g.spins[u] -= 1
-        if u != BOT_ID:
-            bsay(g, "p_spin_full" if g.pulls == 0 else "p_spin_late", 0.7 if g.pulls == 0 else 0.5) \
-                if g.pulls == 0 or g.pulls >= 2 else None
         rr_spin(g)
         g.log.append(f"🔄 {g.m(u)} раскручивает барабан")
         arm(g)
@@ -2018,8 +1729,6 @@ async def on_rr(c: CallbackQuery, g: Game, act, u):
             return await finish(g, u, en, f"🎯 {g.m(u)} стреляет в {g.m(en)} — 💥 <b>БАХ!</b>")
         g.must_self = True
         g.log.append(f"🎯 {g.m(u)} стреляет в {g.m(en)}: щёлк. Теперь очередь виска…")
-        if u == BOT_ID:
-            bsay(g, "b_opp_click", 0.4)
         arm(g)
         await redraw(g)
         return await c.answer("Щёлк. Теперь в себя.")
@@ -2029,7 +1738,6 @@ async def on_rr(c: CallbackQuery, g: Game, act, u):
         await c.answer("БАХ...")
         return await finish(g, en, u, f"🫵 {g.m(u)} стреляет в себя — 💥 <b>БАХ!</b>")
     g.log.append(f"🫵 {g.m(u)} стреляет в себя: щёлк.")
-    bsay(g, "b_self_ok" if u == BOT_ID else "p_self_ok", 0.4)
     g.must_self = False
     g.rnd += 1
     g.turn = en
@@ -2512,13 +2220,6 @@ async def main():
     logging.basicConfig(level=logging.ERROR, format="%(asctime)s %(levelname)s %(message)s")
     if not TOKEN:
         raise SystemExit("Заполни token в .env")
-    await asyncio.to_thread(move_old_global)
-    try:
-        res = await asyncio.to_thread(migrate_sync)
-    except Exception as e:
-        raise SystemExit(f"Миграция из SQLite не удалась: {e}\nИсходные базы не тронуты, копии лежат в data/backup_sqlite_*")
-    if res:
-        print(f"Данные из SQLite перенесены в JSON: пользователей {res[0]}, групп {res[1]}. Бэкап: {res[3]}")
     await store.startup()
     bot = Bot(TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML, link_preview_is_disabled=True))
     dp = Dispatcher()
