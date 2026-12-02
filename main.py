@@ -83,6 +83,8 @@ DUEL_FIRST_SHOT = 5
 DUEL_CHANCE = 10
 DUEL_AIM = 5
 DUEL_MAX_AIM = 2
+DUEL_LONG_AT = 20
+DUEL_DRAW_AT = 100
 
 RR_CHAMBERS = 6
 RR_SPINS = 1
@@ -881,6 +883,7 @@ class Game:
     result: list = field(default_factory=list)
     nudges: list = field(default_factory=list)
     solo: bool = False
+    bonus: int = 0
     log: list = field(default_factory=list)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
@@ -917,7 +920,7 @@ SEQ = itertools.count(1)
 
 def duel_chance(g: Game, u):
     base = DUEL_FIRST_SHOT if g.rnd == 0 else DUEL_CHANCE
-    return base + DUEL_AIM * g.aim.get(u, 0)
+    return min(100, base + DUEL_AIM * g.aim.get(u, 0) + g.bonus)
 
 
 def rr_left(g: Game):
@@ -985,6 +988,8 @@ def game_text(g: Game):
         return "\n".join(parts)
     if g.kind == "duel":
         parts += [f"👉 <b>Ход: {g.m(g.turn)}</b>", f"🎯 Шанс попадания: <b>{duel_chance(g, g.turn)}%</b>"]
+        if g.bonus:
+            parts.append(f"📈 Дуэль затянулась: <b>+{g.bonus}%</b> к шансу")
     else:
         parts.append(f"🛢 {rr_drum(g)}")
         if g.must_self:
@@ -1009,6 +1014,7 @@ def game_kb(g: Game):
             if g.aim.get(g.turn, 0) < DUEL_MAX_AIM else []
         return kb([Btn(text=f"🎯 Выстрел · {duel_chance(g, g.turn)}%", callback_data=f"g:shot:{g.id}")],
                   aim_row,
+                  *([[Btn(text="🤝 Объявить ничью", callback_data=f"g:draw:{g.id}")]] if g.rnd >= DUEL_DRAW_AT else []),
                   [Btn(text="🏳 Сдаться", callback_data=f"g:flee:{g.id}")])
     if g.kind == "dice":
         return None
@@ -1261,7 +1267,14 @@ async def finish(g: Game, w, l, why):
     schedule(g.chat, g.msg, RESULT_TTL, [g.cmd])
 
 
-async def end_draw(g: Game):
+async def draw_now(g: Game, u):
+    await end_draw(g, False)
+    g.result = ["🤝 <b>Ничья</b>", f"{g.m(u)} объявляет ничью" + ("" if g.solo else " — ставки возвращены.")]
+    await redraw(g)
+    schedule(g.chat, g.msg, RESULT_TTL, [g.cmd])
+
+
+async def end_draw(g: Game, notify=True):
     if g.solo:
         g.state = "done"
         g.ver += 1
@@ -1281,6 +1294,8 @@ async def end_draw(g: Game):
         add_hist(t.w(("g", g.chat))["history"], entry, GROUP_HISTORY_MAX)
     release(g)
     drop_dice(g)
+    if not notify:
+        return
     with suppress(Exception):
         s = await bot.send_message(g.chat, f"{g.title()}\n{DIV}\n🤝 <b>Ничья</b>: сообщение с игрой удалено, "
                                            "ставки возвращены.", message_thread_id=g.thread)
@@ -1621,6 +1636,11 @@ async def game_cb(c: CallbackQuery):
                 u = c.from_user.id
                 await c.answer("Сдача принята")
                 return await finish(g, g.other(u), u, f"🏳 {g.m(u)} сдаётся.")
+            if act == "draw":
+                if g.kind != "duel" or g.rnd < DUEL_DRAW_AT:
+                    return await c.answer()
+                await c.answer("Ничья")
+                return await draw_now(g, c.from_user.id)
             if c.from_user.id != g.turn:
                 return await c.answer("Сейчас ход соперника", show_alert=True)
             if g.kind == "duel":
@@ -1701,6 +1721,8 @@ async def on_duel(c: CallbackQuery, g: Game, act, u):
             await c.answer("Есть попадание!")
             return await finish(g, u, en, f"💥 {g.m(u)} попадает! ({p}%)")
         g.log.append("💨 " + random.choice(DUEL_MISS).format(g.m(u)))
+        if g.rnd >= DUEL_LONG_AT:
+            g.bonus += 1
     else:
         return await c.answer()
     g.rnd += 1
