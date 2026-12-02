@@ -1,0 +1,275 @@
+import re
+import time
+from aiogram import F
+from aiogram.exceptions import TelegramBadRequest
+from aiogram.types import CallbackQuery, InlineKeyboardButton as Btn, Message
+from contextlib import suppress
+from datetime import datetime
+import ctx
+from config import ANON, DICE_FAIR, DIV, DUEL_AIM, DUEL_CHANCE, DUEL_FIRST_SHOT, DUEL_MAX_AIM, GAMES, GROUP_HISTORY_MAX, INPUT_TTL, LOSS_CD, MSK, NOT_YOURS, PAGE_SIZE, RR_CHAMBERS, RR_SPINS, STREAK_BONUS_CAP, TURN_TIMEOUT
+from util import dur, fmt_dt, signed
+from storage import store
+from core import Cmd, close_btn, err, is_private, kb, public_name, say
+from ctx import r
+
+
+def onoff(v):
+    return "✅ вкл" if v else "❌ выкл"
+
+
+def settings_text(row):
+    return (f"⚙️ <b>НАСТРОЙКИ</b>\n{DIV}\n"
+            f"Так тебя видят в топах и истории:\n{public_name(row)}\n{DIV}\n"
+            f"🔗 Ссылка на профиль: {onoff(not row['hide_link'])}\n"
+            f"🕶 Анонимность: {onoff(row['anon'])}\n"
+            f"💸 Комиссия перевода: {'на получателе' if row['fee_recv'] else 'на мне'}\n\n"
+            f"<i>Анонимность заменяет ник на «{ANON}» без ссылки.</i>")
+
+
+def settings_kb(row, owner):
+    return kb([Btn(text=("🔗 Убрать ссылку" if not row["hide_link"] else "🔗 Вернуть ссылку"),
+                   callback_data=f"s:link:{owner}")],
+              [Btn(text=("🕶 Скрыть ник" if not row["anon"] else "🕶 Показать ник"),
+                   callback_data=f"s:anon:{owner}")],
+              [Btn(text=("💸 Комиссия: на получателе" if row["fee_recv"] else "💸 Комиссия: на мне"),
+                   callback_data=f"s:fee:{owner}")],
+              [close_btn(owner)])
+
+
+async def open_settings(m: Message):
+    if not is_private(m.chat):
+        markup = kb([Btn(text="⚙️ Открыть в личке", url=f"https://t.me/{ctx.BOT_USERNAME}?start=settings")]) \
+            if ctx.BOT_USERNAME else None
+        return await err(m, "настройки открываются в личке со мной.", markup=markup)
+    row = await store.read(("u", m.from_user.id))
+    await say(m, settings_text(row), markup=settings_kb(row, m.from_user.id))
+
+
+@r.message(Cmd("настройки", "settings", "приватность"))
+async def settings_cmd(m: Message, args: list):
+    await open_settings(m)
+
+
+@r.callback_query(F.data.startswith("s:"))
+async def settings_cb(c: CallbackQuery):
+    _, what, owner = c.data.split(":")
+    uid = c.from_user.id
+    if uid != int(owner):
+        return await c.answer(NOT_YOURS, show_alert=True)
+    async with store.tx(("u", uid)) as t:
+        if what == "link":
+            p = t.w(("u", uid))
+            p["hide_link"] = not p["hide_link"]
+        elif what == "anon":
+            p = t.w(("u", uid))
+            p["anon"] = not p["anon"]
+        elif what == "fee":
+            p = t.w(("u", uid))
+            p["fee_recv"] = not p["fee_recv"]
+        row = dict(t.r(("u", uid)))
+    with suppress(TelegramBadRequest):
+        await c.message.edit_text(settings_text(row), reply_markup=settings_kb(row, owner))
+    await c.answer("Сохранено" if what in ("link", "anon", "fee") else None)
+
+
+AWAIT: dict[tuple, dict] = {}
+
+
+def hist_entry(e, rows, viewer, scope):
+    _, _, title = GAMES.get(e["k"], ("🎮", "", e["k"]))
+    emoji = GAMES.get(e["k"], ("🎮",))[0]
+    col = 2 if scope == "u" else 1
+
+    def who(i):
+        if scope == "u" and i == viewer:
+            return "<b>Ты</b>"
+        return public_name(rows.get(i) or {"id": i, "name": "?"})
+
+    head = f"{emoji} <b>{title}</b> · {fmt_dt(e['t'])} МСК"
+    lines = [head]
+    if not e.get("w"):
+        lines.append(f"🤝 {who(e['a'])} и {who(e['b'])} · ничья" + (" · ставки возвращены" if e.get("s") else ""))
+    else:
+        for icon, p in zip(("🏆", "💀"), e["p"]):
+            line = f"{icon} {who(p[0])} · ⭐ {signed(p[col])}"
+            if e.get("s") or p[3]:
+                line += f" · 💰 {signed(p[3])}"
+            lines.append(line)
+    return "<blockquote>" + "\n".join(lines) + "</blockquote>"
+
+
+async def hist_items(scope, uid, chat_id):
+    if scope == "u":
+        row = await store.read(("u", uid))
+    else:
+        row = await store.read(("g", chat_id))
+    return row["history"][::-1]
+
+
+async def hist_text(scope, uid, chat_id, page, note=""):
+    items = await hist_items(scope, uid, chat_id)
+    pages = max(1, -(-len(items) // PAGE_SIZE))
+    page = min(max(1, page), pages)
+    chunk = items[(page - 1) * PAGE_SIZE: page * PAGE_SIZE]
+    rows = {}
+    for e in chunk:
+        for p in e["p"]:
+            if p[0] not in rows:
+                rows[p[0]] = await store.read(("u", p[0]))
+    head = "📜 <b>ИСТОРИЯ ИГР</b> · все чаты" if scope == "u" else \
+        f"📜 <b>ИСТОРИЯ ЧАТА</b> · последние {GROUP_HISTORY_MAX}"
+    body = "\n".join(hist_entry(e, rows, uid, scope) for e in chunk) if chunk else "<i>игр пока нет</i>"
+    return f"{head}\n{DIV}\n{body}\n{DIV}\nСтраница {page} из {pages} · игр: {len(items)}{note}", page, pages
+
+
+def hist_kb(scope, page, pages, owner):
+    prev = Btn(text="◀️", callback_data=f"hi:{scope}:{max(1, page - 1)}:{owner}")
+    nxt = Btn(text="▶️", callback_data=f"hi:{scope}:{min(pages, page + 1)}:{owner}")
+    mid = Btn(text=f"🔎 {page}/{pages}", callback_data=f"hi:go:{scope}:{owner}")
+    return kb([prev, mid, nxt], [close_btn(owner)])
+
+
+@r.message(Cmd("история", "history", "hist"))
+async def history_cmd(m: Message, args: list):
+    scope = "u" if is_private(m.chat) else "g"
+    text, page, pages = await hist_text(scope, m.from_user.id, m.chat.id, 1)
+    await say(m, text, markup=hist_kb(scope, page, pages, m.from_user.id))
+
+
+@r.callback_query(F.data.startswith("hi:"))
+async def history_cb(c: CallbackQuery):
+    parts = c.data.split(":")
+    if parts[1] == "go":
+        scope, owner = parts[2], int(parts[3])
+        if c.from_user.id != owner:
+            return await c.answer(NOT_YOURS, show_alert=True)
+        AWAIT[(c.message.chat.id, owner)] = {"mid": c.message.message_id, "scope": scope,
+                                             "exp": time.time() + INPUT_TTL}
+        await c.answer("Жду номер страницы или дату", show_alert=False)
+        text = (c.message.html_text or "") + \
+            "\n\n✏️ <i>Отправь номер страницы или дату (дд.мм.гг, дд.мм.гггг или дд.мм)</i>"
+        with suppress(TelegramBadRequest):
+            await c.message.edit_text(text, reply_markup=c.message.reply_markup)
+        return
+    scope, page, owner = parts[1], int(parts[2]), int(parts[3])
+    if c.from_user.id != owner:
+        return await c.answer(NOT_YOURS, show_alert=True)
+    AWAIT.pop((c.message.chat.id, owner), None)
+    text, page, pages = await hist_text(scope, owner, c.message.chat.id, page)
+    with suppress(TelegramBadRequest):
+        await c.message.edit_text(text, reply_markup=hist_kb(scope, page, pages, owner))
+    await c.answer()
+
+
+def parse_date(s):
+    m = re.fullmatch(r"(\d{1,2})[./](\d{1,2})(?:[./](\d{2}|\d{4}))?", s.strip())
+    if not m:
+        return None
+    d, mo, y = int(m.group(1)), int(m.group(2)), m.group(3)
+    today = datetime.now(MSK).date()
+    try:
+        if y:
+            y = int(y) + (2000 if len(y) == 2 else 0)
+            return datetime(y, mo, d).date()
+        cand = datetime(today.year, mo, d).date()
+        return cand if cand <= today else datetime(today.year - 1, mo, d).date()
+    except ValueError:
+        return None
+
+
+HELP = {
+    "main": f"""🎰 <b>ИГРОВОЙ КЛУБ</b>
+{DIV}
+⚔️ <b>Как сыграть</b>
+<blockquote>Ответь на сообщение игрока:
+<code>дуэль 100</code> · <code>рулетка 100</code> · <code>кубик 100</code>
+100 — ставка. Без числа играете на рейтинг.</blockquote>
+📋 <b>Команды</b>
+<blockquote>👤 <code>профиль</code> · 🏆 <code>топ</code> · 📜 <code>история</code>
+🎁 <code>бонус</code> — раз в сутки
+🛠 <code>работа</code> — раз в 3 часа
+💸 <code>передать 500</code> ответом или <code>скинуть @ник 500</code></blockquote>
+<i>Правила каждой игры — кнопками ниже 👇</i>""",
+    "pm": f"""🎰 <b>ИГРОВОЙ КЛУБ</b>
+{DIV}
+Играть можно только <b>в группах</b> — добавь меня в чат с друзьями.
+
+📋 <b>Здесь, в личке</b>
+<blockquote>👤 <code>профиль</code> — статистика по всем чатам
+🌍 <code>топ</code> — глобальный топ
+📜 <code>история</code> — твои игры во всех чатах
+🎁 <code>бонус</code> · 🛠 <code>работа</code>
+⚙️ <code>настройки</code> — как тебя видят в топах</blockquote>""",
+    "duel": f"""🎯 <b>ДУЭЛЬ</b>
+{DIV}
+<blockquote><code>дуэль 100</code> — ответом на сообщение
+<code>дуэль @ник 100</code> — по нику
+<code>дуэль 100</code> без ответа — открытый вызов
+<code>дуэль</code> без суммы — только на рейтинг</blockquote>
+📖 <b>Правила</b>
+<blockquote>Стреляете по очереди. Шанс попасть — <b>{DUEL_CHANCE}%</b>, и он не растёт.
+🔭 <b>Прицелиться</b> — +{DUEL_AIM}% к следующему выстрелу (до {DUEL_MAX_AIM} раз), но ход уходит сопернику.
+Первый выстрел — навскидку, <b>{DUEL_FIRST_SHOT}%</b>: так очерёдность не даёт преимущества.</blockquote>
+❄️ <i>Ставка замораживается при вызове и возвращается, если игра не состоялась.</i>""",
+    "rr": f"""🔫 <b>РУССКАЯ РУЛЕТКА</b>
+{DIV}
+<blockquote><code>рулетка 100</code> — так же, как дуэль</blockquote>
+📖 <b>Правила</b>
+<blockquote>В барабане <b>{RR_CHAMBERS}</b> гнёзд и <b>один</b> патрон. Каждый щелчок приближает его.
+🎯 <b>В соперника</b> — если щёлк, следующим нажатием стреляешь в себя
+🫵 <b>В себя</b> — один выстрел, потом револьвер у соперника
+🔄 <b>Крутануть</b> — перемешать барабан (по {RR_SPINS} разу на игру)</blockquote>
+<i>○ — уже щёлкнуло, ● — ещё неизвестно.</i>""",
+    "dice": f"""🎲 <b>КУБИК</b>
+{DIV}
+<blockquote><code>кубик 100</code> — так же, как дуэль</blockquote>
+📖 <b>Правила</b>
+<blockquote>Бот бросает кубик за каждого по очереди — у кого больше, тот забирает банк.
+Ничья — кубики удаляются и бросаются заново.</blockquote>
+{DICE_FAIR}""",
+    "eco": f"""💰 <b>МОНЕТЫ И РЕЙТИНГ</b>
+{DIV}
+<blockquote>🎁 <code>бонус</code> — 250–500 💰 раз в сутки
+🛠 <code>работа</code> — 30–200 💰 раз в 3 часа (чем дольше ждёшь, тем больше, до ×5)</blockquote>
+📖 <b>Правила</b>
+<blockquote>Монеты общие для всех чатов. Рейтинг свой в каждом чате, плюс общий 🌍.
+Победитель забирает банк и ⭐, проигравший теряет меньше.
+Каждые 3 победы подряд — бонус до {STREAK_BONUS_CAP} 💰.
+Нет хода за <b>{dur(TURN_TIMEOUT)}</b> — поражение. После поражения <b>{LOSS_CD} сек</b> нельзя предлагать игры.
+Удалили сообщение с игрой — ничья.</blockquote>
+<i>Суммы: 500, 2к, всё. Топ и история в группе — по чату, глобальный топ — в личке.</i>""",
+}
+
+
+def help_kb(sec, owner, private):
+    def b(key, text):
+        return Btn(text=("● " if sec == key else "") + text, callback_data=f"h:{key}:{owner}")
+    home = "pm" if private else "main"
+    rows = [[b("duel", "🎯 Дуэль"), b("rr", "🔫 Рулетка"), b("dice", "🎲 Кубик")],
+            [b("eco", "💰 Монеты"), b(home, "🏠 Меню")]]
+    if private:
+        rows.append([Btn(text="⚙️ Настройки", callback_data=f"s:open:{owner}")])
+        if ctx.BOT_USERNAME:
+            rows.append([Btn(text="➕ Добавить в группу", url=f"https://t.me/{ctx.BOT_USERNAME}?startgroup=true")])
+    rows.append([close_btn(owner)])
+    return kb(*rows)
+
+
+@r.message(Cmd("помощь", "help", "start", "команды", "меню", "игра"))
+async def help_cmd(m: Message, args: list):
+    private = is_private(m.chat)
+    if private and args and args[0] == "settings":
+        return await open_settings(m)
+    sec = "pm" if private else "main"
+    await say(m, HELP[sec], markup=help_kb(sec, m.from_user.id, private))
+
+
+@r.callback_query(F.data.startswith("h:"))
+async def help_cb(c: CallbackQuery):
+    _, sec, owner = c.data.split(":")
+    if c.from_user.id != int(owner):
+        return await c.answer(NOT_YOURS, show_alert=True)
+    private = is_private(c.message.chat)
+    with suppress(TelegramBadRequest):
+        await c.message.edit_text(HELP.get(sec, HELP["main"]), reply_markup=help_kb(sec, owner, private))
+    await c.answer()

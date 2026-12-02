@@ -4,7 +4,7 @@
 
 ## Запуск
 ```
-/app/main.py
+/app/main.py     # точка входа, остальные модули лежат рядом: config, util, storage, core, pick, games, social, money, menus, nick, ctx
 /app/.env        # token, del_time (см. .env.example)
 /app/data/       # статистика пользователей по группам: group_<id>/user_<id>.json
 /app/data/global/ # users/user_<id>.json (общие данные и личная история), groups/group_<id>.json (история группы)
