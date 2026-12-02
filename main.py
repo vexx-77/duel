@@ -1055,6 +1055,7 @@ class Game:
     nudges: list = field(default_factory=list)
     solo: bool = False
     said: dict = field(default_factory=dict)
+    tell: asyncio.Lock = field(default_factory=asyncio.Lock)
     log: list = field(default_factory=list)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
@@ -1153,11 +1154,25 @@ def pick(g, key, p=0.4):
     return ph
 
 
+async def _tell(g: Game, ph):
+    async with g.tell:
+        if not g.msg:
+            return
+        try:
+            s = await bot.send_message(g.chat, f"🤖 «{ph}»", message_thread_id=g.thread, disable_notification=True,
+                                       reply_parameters=ReplyParameters(message_id=g.msg,
+                                                                        allow_sending_without_reply=True))
+        except Exception as e:
+            logging.error("Не удалось отправить реплику бота: %s", e)
+            return
+        schedule(s.chat.id, s.message_id, INFO_TTL)
+
+
 def bsay(g, key, p=0.4):
     if g.solo:
         ph = pick(g, key, p)
         if ph:
-            g.log.append(f"🤖 «{ph}»")
+            bg(_tell(g, ph))
 
 GAMES_LIVE: dict[int, Game] = {}
 BUSY: dict[int, int] = {}
@@ -1462,7 +1477,7 @@ async def finish_solo(g: Game, w, l, why):
     else:
         ph = pick(g, ("win_" if w == BOT_ID else "lose_") + g.kind, 0.8)
     if ph:
-        g.result.append(f"🤖 «{ph}»")
+        bg(_tell(g, ph))
     release(g)
     drop_dice(g, 2)
     await redraw(g)
