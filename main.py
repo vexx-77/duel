@@ -94,7 +94,7 @@ BOT_NAME = "Стрельбище дикого телеграма"
 BOT_NAME_OFF = "🛑 | Стрельбище дикого телеграма"
 
 MSK = timezone(timedelta(hours=3))
-DIV = "┄┄┄┄┄┄┄┄┄┄┄┄┄┄"
+DIV = "━━━━━ ✦ ━━━━━"
 ANON = "Анонимный стрелок."
 GROUPS = ("group", "supergroup")
 
@@ -1086,8 +1086,8 @@ def game_text(g: Game):
         fair = f"\n{DICE_FAIR}" if g.kind == "dice" else ""
         return (f"{g.title()}\n{DIV}\n"
                 f"{esc(g.an)} бросает вызов\n"
-                f"Соперник: {tgt}\n{st}{fair}\n{DIV}\n"
-                f"⏱ На ответ {dur(CHALLENGE_TIMEOUT)}")
+                f"<blockquote>Соперник: {tgt}\n{st}{fair}</blockquote>\n"
+                f"⏱ На ответ <b>{dur(CHALLENGE_TIMEOUT)}</b>")
     if g.state == "done":
         parts = [head_line(g), DIV, *g.result]
         if g.log:
@@ -1110,7 +1110,7 @@ def game_text(g: Game):
         parts.append(f"🎰 Патрон в одном из <b>{rr_left(g)}</b> гнёзд")
     if g.log:
         parts.append("<blockquote>" + "\n".join(g.log[-4:]) + "</blockquote>")
-    parts.append(f"⏱ {dur(TURN_TIMEOUT)} на ход")
+    parts.append(f"⏱ <b>{dur(TURN_TIMEOUT)}</b> на ход")
     return "\n".join(parts)
 
 
@@ -1686,16 +1686,18 @@ async def profile(m: Message, args: list):
     sg, sc = pg["stats"], pc["stats"]
     status = " · ⚔️ в игре" if u.id in BUSY else ""
     frozen = f" · ❄️ {fmt(pg['frozen'])}" if pg["frozen"] else ""
-    lines = [f"👤 <b>{me(u)}</b>{status}", rank(pc["rating"]), DIV,
-             pair_line("⭐ Рейтинг", f"<b>{pc['rating']}</b>", f"<b>{pg['rating']}</b>", private),
-             f"💰 Монеты: <b>{fmt(pg['coins'])}</b>{frozen}",
-             f"🔥 Серия побед: <b>{pg['streak']}</b> (рекорд {pg['best_streak']})", DIV]
-    for label, (w, l) in (("🎯 Дуэли", STAT_COLS["duel"]), ("🔫 Рулетка", STAT_COLS["rr"]),
-                          ("🎲 Кубик", STAT_COLS["dice"])):
-        lines.append(pair_line(label, wl(sc, w, l), wl(sg, w, l), private))
-    lines.append(pair_line("📊 Ставки", f"+{fmt(sc['won'])} / −{fmt(sc['lost'])}",
-                           f"+{fmt(sg['won'])} / −{fmt(sg['lost'])}", private))
-    lines += [DIV, f"📅 В боте с {fmt_dt(pg['created'])} МСК"]
+    main_block = [pair_line("⭐ Рейтинг", f"<b>{pc['rating']}</b>", f"<b>{pg['rating']}</b>", private),
+                  f"💰 Монеты: <b>{fmt(pg['coins'])}</b>{frozen}",
+                  f"🔥 Серия побед: <b>{pg['streak']}</b> (рекорд {pg['best_streak']})"]
+    stat_block = [pair_line(label, wl(sc, w, l), wl(sg, w, l), private)
+                  for label, (w, l) in (("🎯 Дуэли", STAT_COLS["duel"]), ("🔫 Рулетка", STAT_COLS["rr"]),
+                                        ("🎲 Кубик", STAT_COLS["dice"]))]
+    stat_block.append(pair_line("📊 Ставки", f"+{fmt(sc['won'])} / −{fmt(sc['lost'])}",
+                                f"+{fmt(sg['won'])} / −{fmt(sg['lost'])}", private))
+    lines = [f"👤 <b>{me(u)}</b>{status}", f"<b>{rank(pc['rating'])}</b>", DIV,
+             "<blockquote>" + "\n".join(main_block) + "</blockquote>",
+             "<blockquote>" + "\n".join(stat_block) + "</blockquote>",
+             f"📅 В боте с <b>{fmt_dt(pg['created'])}</b> МСК"]
     if not private:
         lines.append("<i>🌍 — по всем чатам</i>")
     await say(m, "\n".join(lines), markup=kb([close_btn(m.from_user.id)]))
@@ -1715,19 +1717,18 @@ async def top_text(chat_id, col, uid):
     rows.sort(key=lambda x: (-x[1], x[0]))
     where = "🌍 ГЛОБАЛЬНЫЙ ТОП" if chat_id is None else "🏆 ТОП ЧАТА"
     what = "по рейтингу ⭐" if col == "rating" else "по монетам 💰"
-    lines = [f"<b>{where}</b> · {what}", DIV]
     med = ["🥇", "🥈", "🥉"]
+    body = []
     for n, (i, v) in enumerate(rows[:TOP_SIZE]):
         row = await store.read(("u", i))
         pos = med[n] if n < 3 else f"<code>{n + 1:>2}.</code>"
-        lines.append(f"{pos} {public_name(row)} — <b>{fmt(v)}</b>")
+        body.append(f"{pos} {public_name(row)} — <b>{fmt(v)}</b>")
     if not rows:
-        lines.append("<i>пока пусто — сыграй первую игру</i>")
-    lines.append("")
+        body.append("<i>пока пусто — сыграй первую игру</i>")
     place = next((n + 1 for n, (i, _) in enumerate(rows) if i == uid), None)
-    lines.append(f"📍 Ты на <b>{place}</b> месте из {len(rows)}" if place else
-                 "📍 Тебя пока нет в этом топе — сыграй хотя бы одну игру")
-    return "\n".join(lines)
+    foot = f"📍 Ты на <b>{place}</b> месте из {len(rows)}" if place else \
+        "📍 Тебя пока нет в этом топе — сыграй хотя бы одну игру"
+    return f"<b>{where}</b>\n{what}\n{DIV}\n<blockquote>" + "\n".join(body) + f"</blockquote>\n{foot}"
 
 
 def top_kb(col, owner):
@@ -1959,68 +1960,62 @@ HELP = {
     "main": f"""🎰 <b>ИГРОВОЙ КЛУБ</b>
 {DIV}
 ⚔️ <b>Как сыграть</b>
-Ответь на сообщение игрока:
+<blockquote>Ответь на сообщение игрока:
 <code>дуэль 100</code> · <code>рулетка 100</code> · <code>кубик 100</code>
-<i>100 — ставка. Без числа играете на рейтинг.</i>
-
+100 — ставка. Без числа играете на рейтинг.</blockquote>
 📋 <b>Команды</b>
-👤 <code>профиль</code> · 🏆 <code>топ</code> · 📜 <code>история</code>
+<blockquote>👤 <code>профиль</code> · 🏆 <code>топ</code> · 📜 <code>история</code>
 🎁 <code>бонус</code> — раз в сутки
-🛠 <code>работа</code> — раз в час
-
-Правила каждой игры — кнопками ниже 👇""",
+🛠 <code>работа</code> — раз в час</blockquote>
+<i>Правила каждой игры — кнопками ниже 👇</i>""",
     "pm": f"""🎰 <b>ИГРОВОЙ КЛУБ</b>
 {DIV}
-Играть можно только в группах — добавь меня в чат с друзьями.
+Играть можно только <b>в группах</b> — добавь меня в чат с друзьями.
 
-Здесь, в личке:
-👤 <code>профиль</code> — статистика по всем чатам
+📋 <b>Здесь, в личке</b>
+<blockquote>👤 <code>профиль</code> — статистика по всем чатам
 🌍 <code>топ</code> — глобальный топ
 📜 <code>история</code> — твои игры во всех чатах
 🎁 <code>бонус</code> · 🛠 <code>работа</code>
-⚙️ <code>настройки</code> — как тебя видят в топах""",
+⚙️ <code>настройки</code> — как тебя видят в топах</blockquote>""",
     "duel": f"""🎯 <b>ДУЭЛЬ</b>
 {DIV}
-<code>дуэль 100</code> — ответом на сообщение
+<blockquote><code>дуэль 100</code> — ответом на сообщение
 <code>дуэль @ник 100</code> — по нику
 <code>дуэль 100</code> без ответа — открытый вызов
-<code>дуэль</code> без суммы — только на рейтинг
-
-Ставка замораживается сразу при вызове и возвращается, если игра не состоялась.
-Стреляете по очереди. Шанс попасть — <b>{DUEL_CHANCE}%</b>, и он не растёт.
+<code>дуэль</code> без суммы — только на рейтинг</blockquote>
+📖 <b>Правила</b>
+<blockquote>Стреляете по очереди. Шанс попасть — <b>{DUEL_CHANCE}%</b>, и он не растёт.
 🔭 <b>Прицелиться</b> — +{DUEL_AIM}% к следующему выстрелу (до {DUEL_MAX_AIM} раз), но ход уходит сопернику.
-Самый первый выстрел — навскидку, <b>{DUEL_FIRST_SHOT}%</b>: так очерёдность не даёт преимущества.""",
+Первый выстрел — навскидку, <b>{DUEL_FIRST_SHOT}%</b>: так очерёдность не даёт преимущества.</blockquote>
+❄️ <i>Ставка замораживается при вызове и возвращается, если игра не состоялась.</i>""",
     "rr": f"""🔫 <b>РУССКАЯ РУЛЕТКА</b>
 {DIV}
-<code>рулетка 100</code> — так же, как дуэль
-
-В барабане {RR_CHAMBERS} гнёзд и один патрон. Каждый щелчок приближает его.
-За ход выбери:
+<blockquote><code>рулетка 100</code> — так же, как дуэль</blockquote>
+📖 <b>Правила</b>
+<blockquote>В барабане <b>{RR_CHAMBERS}</b> гнёзд и <b>один</b> патрон. Каждый щелчок приближает его.
 🎯 <b>В соперника</b> — если щёлк, следующим нажатием стреляешь в себя
 🫵 <b>В себя</b> — один выстрел, потом револьвер у соперника
-🔄 <b>Крутануть</b> — перемешать барабан (по {RR_SPINS} разу на игру), потом всё равно стрелять
-
-Барабан на экране: ○ — уже щёлкнуло, ● — ещё неизвестно.""",
+🔄 <b>Крутануть</b> — перемешать барабан (по {RR_SPINS} разу на игру)</blockquote>
+<i>○ — уже щёлкнуло, ● — ещё неизвестно.</i>""",
     "dice": f"""🎲 <b>КУБИК</b>
 {DIV}
-<code>кубик 100</code> — так же, как дуэль
-
-Бот бросает кубик за каждого по очереди, у кого больше — тот забирает банк.
-Ничья — кубики удаляются и бросаются заново.
-
+<blockquote><code>кубик 100</code> — так же, как дуэль</blockquote>
+📖 <b>Правила</b>
+<blockquote>Бот бросает кубик за каждого по очереди — у кого больше, тот забирает банк.
+Ничья — кубики удаляются и бросаются заново.</blockquote>
 {DICE_FAIR}""",
     "eco": f"""💰 <b>МОНЕТЫ И РЕЙТИНГ</b>
 {DIV}
-🎁 <code>бонус</code> — 250–500 💰 раз в сутки
-🛠 <code>работа</code> — 30–200 💰 раз в час
-Монеты общие для всех чатов. Рейтинг свой в каждом чате, плюс общий 🌍.
-Топ и история в группе — по этому чату, глобальный топ — в личке со мной.
-Победитель забирает весь банк и ⭐ рейтинг (ELO), проигравший теряет меньше.
+<blockquote>🎁 <code>бонус</code> — 250–500 💰 раз в сутки
+🛠 <code>работа</code> — 30–200 💰 раз в час</blockquote>
+📖 <b>Правила</b>
+<blockquote>Монеты общие для всех чатов. Рейтинг свой в каждом чате, плюс общий 🌍.
+Победитель забирает банк и ⭐, проигравший теряет меньше.
 Каждые 3 победы подряд — бонус до {STREAK_BONUS_CAP} 💰.
-Нет хода за {dur(TURN_TIMEOUT)} — поражение. После поражения {LOSS_CD} сек нельзя предлагать игры.
-Если сообщение с игрой удалить, игра заканчивается ничьёй.
-
-Суммы: <code>500</code>, <code>2к</code>, <code>всё</code>""",
+Нет хода за <b>{dur(TURN_TIMEOUT)}</b> — поражение. После поражения <b>{LOSS_CD} сек</b> нельзя предлагать игры.
+Удалили сообщение с игрой — ничья.</blockquote>
+<i>Суммы: 500, 2к, всё. Топ и история в группе — по чату, глобальный топ — в личке.</i>""",
 }
 
 
