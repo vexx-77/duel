@@ -883,7 +883,7 @@ class Game:
     result: list = field(default_factory=list)
     nudges: list = field(default_factory=list)
     solo: bool = False
-    bonus: int = 0
+    bonus: dict = field(default_factory=dict)
     log: list = field(default_factory=list)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
@@ -920,7 +920,7 @@ SEQ = itertools.count(1)
 
 def duel_chance(g: Game, u):
     base = DUEL_FIRST_SHOT if g.rnd == 0 else DUEL_CHANCE
-    return min(100, base + DUEL_AIM * g.aim.get(u, 0) + g.bonus)
+    return min(100, base + DUEL_AIM * g.aim.get(u, 0) + g.bonus.get(u, 0))
 
 
 def rr_left(g: Game):
@@ -988,8 +988,8 @@ def game_text(g: Game):
         return "\n".join(parts)
     if g.kind == "duel":
         parts += [f"👉 <b>Ход: {g.m(g.turn)}</b>", f"🎯 Шанс попадания: <b>{duel_chance(g, g.turn)}%</b>"]
-        if g.bonus:
-            parts.append(f"📈 Дуэль затянулась: <b>+{g.bonus}%</b> к шансу")
+        if g.bonus.get(g.turn):
+            parts.append(f"📈 Дуэль затянулась: <b>+{g.bonus[g.turn]}%</b> к шансу")
     else:
         parts.append(f"🛢 {rr_drum(g)}")
         if g.must_self:
@@ -1722,7 +1722,7 @@ async def on_duel(c: CallbackQuery, g: Game, act, u):
             return await finish(g, u, en, f"💥 {g.m(u)} попадает! ({p}%)")
         g.log.append("💨 " + random.choice(DUEL_MISS).format(g.m(u)))
         if g.rnd >= DUEL_LONG_AT:
-            g.bonus += 1
+            g.bonus[u] = g.bonus.get(u, 0) + 1
     else:
         return await c.answer()
     g.rnd += 1
