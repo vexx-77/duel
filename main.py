@@ -1282,7 +1282,9 @@ NUDGE_2 = [
 ]
 
 
-async def nudge(g: Game, texts):
+async def nudge(g: Game, texts, ver):
+    if g.ver != ver or g.state != "fight":
+        return
     try:
         s = await bot.send_message(g.chat, random.choice(texts).format(m=g.m(g.turn)),
                                    message_thread_id=g.thread,
@@ -1291,7 +1293,7 @@ async def nudge(g: Game, texts):
     except Exception as e:
         logging.error("Не удалось отправить напоминание: %s", e)
         return
-    if g.state == "fight":
+    if g.ver == ver and g.state == "fight" and g.id in GAMES_LIVE:
         g.nudges.append(s.message_id)
     else:
         bg(_del(g.chat, s.message_id, 0))
@@ -1301,7 +1303,7 @@ async def _alert(g: Game, ver, delay, texts, nxt=None):
     await asyncio.sleep(delay)
     if g.ver != ver or g.id not in GAMES_LIVE or g.state != "fight":
         return
-    await nudge(g, texts)
+    await nudge(g, texts, ver)
     if nxt and g.ver == ver:
         bg(_alert(g, ver, *nxt))
 
@@ -1736,6 +1738,8 @@ async def game_cb(c: CallbackQuery):
                 return await on_duel(c, g, act, c.from_user.id)
             if g.kind == "rr":
                 return await on_rr(c, g, act, c.from_user.id)
+        else:
+            return await c.answer("Игра уже закончилась")
     await c.answer()
 
 
