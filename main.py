@@ -20,6 +20,7 @@ import quests  # noqa: F401
 import events
 from units import Units
 import hats  # noqa: F401
+import rp  # noqa: F401
 import season
 import games  # noqa: F401
 import social  # noqa: F401
