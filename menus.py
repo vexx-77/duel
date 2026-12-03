@@ -326,7 +326,7 @@ def help_kb(sec, owner, private):
         return Btn(text=("● " if sec == key else "") + text, callback_data=f"h:{key}:{owner}")
     home = "pm" if private else "main"
     rows = [[b("duel", "🎯 Дуэль"), b("rr", "🔫 Рулетка"), b("dice", "🎲 Кубик")],
-            [b("eco", "💰 Пули"), b("tx", "💸 Переводы")],
+            [b("eco", "💰 Пули"), b("tx", "💸 Переводы"), b("rp", "🎭 РП")],
             [b(home, "🏠 Меню")]]
     if private:
         rows.append([Btn(text="⚙️ Настройки", callback_data=f"s:open:{owner}:b")])
