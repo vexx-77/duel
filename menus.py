@@ -56,9 +56,9 @@ def gs_text(g):
 
 
 def gs_kb(g, gid, owner):
-    rows = [[Btn(text="🎉 События: " + ("выкл" if g["ev"] else "вкл"), callback_data=f"gs:ev:{gid}:{owner}")],
-            [Btn(text="📌 Закреп: " + ("выкл" if g["pin"] else "вкл"), callback_data=f"gs:pin:{gid}:{owner}")],
-            [Btn(text="🔞 РП 18+: " + ("выкл" if g["rp18"] else "вкл"), callback_data=f"gs:rp18:{gid}:{owner}")]]
+    rows = [[Btn(text="🎉 События и турнир: " + onoff(g["ev"]), callback_data=f"gs:ev:{gid}:{owner}")],
+            [Btn(text="📌 Закреп: " + onoff(g["pin"]), callback_data=f"gs:pin:{gid}:{owner}")],
+            [Btn(text="🔞 РП 18+: " + onoff(g["rp18"]), callback_data=f"gs:rp18:{gid}:{owner}")]]
     if ctx.BOT_USERNAME:
         rows.append([Btn(text="⚙️ Личные настройки", url=f"https://t.me/{ctx.BOT_USERNAME}?start=settings")])
     return kb(*rows, [close_btn(owner)])

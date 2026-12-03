@@ -11,9 +11,9 @@ from contextlib import suppress
 from config import ADMIN_IDS, DIV, GLOBAL_DIR
 import ctx
 import events
-from util import clean_name, day_hit, esc, fmt, is_junk_id
+from util import clean_name, day_hit, esc, fmt, hat_tag, is_junk_id
 from storage import store
-from core import ALL_CMDS, Cmd, close_btn, ensure, err, is_private, kb, say, th
+from core import ALL_CMDS, Cmd, close_btn, ensure, err, is_private, kb, mention, say, th
 from pick import lookup_arg
 from quests import qp
 from evlog import C, U, evt
@@ -99,8 +99,9 @@ async def rp_use(m: Message, rp: tuple):
         for k in [k for k, v in RPCD.items() if now - v > RP_CD]:
             RPCD.pop(k, None)
     await ensure(rep.from_user, m.chat)
-    a = f"<b>{esc(clean_name(m.from_user.full_name))}</b>"
-    b = f"<b>{esc(clean_name(rep.from_user.full_name))}</b>"
+    ra, rb = await store.read(("u", uid)), await store.read(("u", tid))
+    a = hat_tag(ra) + mention(uid, clean_name(m.from_user.full_name))
+    b = hat_tag(rb) + mention(tid, clean_name(rep.from_user.full_name))
     text = e["t"].replace("{a}", a).replace("{b}", b)
     extra, done = "", []
     async with store.tx(("u", uid)) as t:
