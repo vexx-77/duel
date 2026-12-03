@@ -11,7 +11,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton as Btn, Message, R
 from contextlib import suppress
 from dataclasses import dataclass, field
 import ctx
-from config import BOT_NAME, CANCEL_TTL, CHALLENGE_TIMEOUT, DICE_ANIM, DICE_FAIR, DIV, DUEL_AIM, DUEL_CHANCE, DUEL_DRAW_AT, DUEL_FIRST_SHOT, DUEL_LONG_AT, DUEL_MAX_AIM, DUEL_MISS, ELO_K, FLEE_CONFIRM, GAMES, GROUP_HISTORY_MAX, LOSS_CD, LOSS_RATIO, NOT_YOURS, PENDING_TTL, PERSONAL_HISTORY_MAX, RESULT_TTL, RR_CHAMBERS, RR_SPINS, STAT_COLS, STREAK_BONUS_CAP, TURN_TIMEOUT, WATCH_EVERY
+from config import BOT_NAME, CANCEL_TTL, CHALLENGE_TIMEOUT, DICE_ANIM, DICE_FAIR, DIV, DUEL_AIM, DUEL_CHANCE, DUEL_DRAW_AT, DUEL_FIRST_SHOT, DUEL_LONG_AT, DUEL_MAX_AIM, DUEL_MISS, ELO_K, ELO_SCALE, FLEE_CONFIRM, GAMES, GROUP_HISTORY_MAX, LOSS_CD, LOSS_RATIO, NOT_YOURS, PENDING_TTL, PERSONAL_HISTORY_MAX, RESULT_TTL, RR_CHAMBERS, RR_SPINS, STAT_COLS, STREAK_BONUS_CAP, TURN_TIMEOUT, WATCH_EVERY
 from util import clean_name, dur, esc, fmt, left
 from storage import store
 from core import Cmd, _del, bg, ensure, err, is_private, kb, me, mention, parse_amount, say, schedule, th, track, unschedule
@@ -369,7 +369,7 @@ async def _timeout(g: Game, ver, sec):
 
 
 def elo(wr, lr):
-    return max(1, round(ELO_K * (1 - 1 / (1 + 10 ** ((lr - wr) / 40)))))
+    return max(1, round(ELO_K * (1 - 1 / (1 + 10 ** ((lr - wr) / ELO_SCALE)))))
 
 
 def add_hist(lst, entry, limit):

@@ -39,7 +39,7 @@ def form_line(pg, uid, n=20):
     series.reverse()
     lo, hi = min(series), max(series)
     bars = "".join(SPARK[3] if hi == lo else SPARK[round((v - lo) / (hi - lo) * 7)] for v in series)
-    return f"📈 Форма: <code>{bars}</code> ({signed(pg['rating'] - cur)} за {len(deltas)} игр)"
+    return f"📈 Форма: <code>{bars}</code>\n({signed(pg['rating'] - cur)} за последние {len(deltas)} игр)"
 
 
 @r.message(Cmd("профиль", "проф", "стата", "profile", "me"))
