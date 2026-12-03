@@ -271,7 +271,17 @@ async def unfreeze(uids, n):
             u["frozen"] = max(0, u["frozen"] - n)
 
 
+HOOKS: dict = {}
+
+
+def fire(g, w):
+    h = HOOKS.pop(g.id, None)
+    if h:
+        h(w)
+
+
 async def close_simple(g: Game, text, ttl=None, gone=False):
+    fire(g, None)
     ttl = CANCEL_TTL if ttl is None else ttl
     holders = [g.a] if g.state == "wait" or not g.b else [g.a, g.b]
     g.state = "done"
@@ -365,6 +375,7 @@ async def _timeout(g: Game, ver, sec):
             return
         if g.state == "wait":
             evt("game_timeout", u=U(g.a), chat=C(g.chat), gid=g.id)
+            fire(g, g.a if g.b else None)
             await close_simple(g, f"⌛ Вызов для {g.m(g.b)} остался без ответа." if g.b else "⌛ Никто не принял вызов.")
         elif g.state == "fight" and g.kind != "dice":
             u = g.turn
@@ -411,6 +422,7 @@ async def finish(g: Game, w, l, why):
     g.state = "done"
     g.ver += 1
     g.log.append(why)
+    fire(g, w)
     LAST_LOSS[l] = time.time()
     wcol, lcol = STAT_COLS[g.kind]
     pot = g.stake * 2
@@ -487,6 +499,7 @@ async def end_draw(g: Game, notify=True):
         return
     g.state = "done"
     g.ver += 1
+    fire(g, None)
     evt("game_end", chat=C(g.chat), game=g.kind, gid=g.id, w=None, l=None, stake=g.stake, moves=plain_log(g))
     entry = {"id": secrets.token_hex(6), "t": time.time(), "k": g.kind, "c": g.chat, "w": 0,
              "a": g.a, "b": g.b, "s": g.stake, "p": [[g.a, 0, 0, 0], [g.b, 0, 0, 0]]}
@@ -881,10 +894,12 @@ async def on_wait(c: CallbackQuery, g: Game, act, user):
         if u == g.a:
             await c.answer("Вызов отменён")
             evt("game_cancel", u=U(user), chat=C(g.chat), gid=g.id)
+            fire(g, g.b)
             return await close_simple(g, f"✖️ {esc(g.an)} отменяет вызов.")
         if u == g.b:
             await c.answer()
             REFUSED[(g.a, g.b)] = time.time()
+            fire(g, g.a)
             evt("game_decline", u=U(user), chat=C(g.chat), gid=g.id, to=U(g.a))
             return await close_simple(g, f"🐔 {g.m(g.b)} отказывается от вызова.")
         return await c.answer(NOT_YOURS, show_alert=True)

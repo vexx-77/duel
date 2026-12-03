@@ -21,6 +21,7 @@ import events
 from units import Units
 import hats  # noqa: F401
 import rp  # noqa: F401
+import tourney  # noqa: F401
 import season
 import games  # noqa: F401
 import social  # noqa: F401
@@ -134,6 +135,7 @@ async def main():
         bg(watcher())
         bg(season.loop())
         bg(events.loop())
+        bg(tourney.loop())
         print("Бот запущен. Ctrl+C — остановить.")
         await dp.start_polling(real, allowed_updates=dp.resolve_used_update_types())
     finally:
