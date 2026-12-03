@@ -14,9 +14,7 @@ from ctx import r
 
 
 def pair_line(label, local, glob, private):
-    if private or local == glob:
-        return f"{label}: {glob}"
-    return f"{label}: {local} · 🌍 {glob}"
+    return f"{label}: {glob if private else local}"
 
 
 def wl(stats, w, l):
@@ -96,7 +94,7 @@ async def profile(m: Message, args: list, forced=None):
     if form:
         lines.insert(-1, form)
     if not private:
-        lines.append("<i>🌍 — по всем чатам</i>")
+        lines.append("<i>Статистика и рейтинг — по этому чату. Общая — в личке.</i>")
     await say(m, "\n".join(lines), markup=kb([close_btn(m.from_user.id)]))
 
 

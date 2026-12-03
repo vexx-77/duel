@@ -146,3 +146,14 @@ async def loop():
         except Exception:
             logging.exception("events")
         await asyncio.sleep(20)
+
+
+RECENT = {}
+
+
+def seen(cid, uid):
+    d = RECENT.setdefault(cid, {})
+    d[uid] = time.time()
+    if len(d) > 80:
+        for k in sorted(d, key=d.get)[:20]:
+            d.pop(k, None)

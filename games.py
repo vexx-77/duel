@@ -396,7 +396,7 @@ def add_hist(lst, entry, limit):
 
 def delta_text(dc, dg, sign):
     s = f"{sign}{dc} ⭐"
-    return s if dc == dg else f"{s} · 🌍 {sign}{dg}"
+    return s
 
 
 def plain_log(g):

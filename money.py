@@ -74,7 +74,7 @@ def xfer_text(p, S, stage=0):
     box = f"Кому: {mention(p['to'], p['toname'])}\nПолучит: <b>{fmt(get)}</b> 💰"
     if fee:
         who = "получателя" if p["recv"] else "тебя"
-        box += f"\nКомиссия {TX_FEE}% сверх {fmt(TX_FREE_DAY)} в сутки: <b>{fmt(fee)}</b> (с {who})"
+        box += f"\nКомиссия {str(TX_FEE).replace(".", ",")}% сверх {fmt(TX_FREE_DAY)} в сутки: <b>{fmt(fee)}</b> (с {who})"
     box += f"\nС тебя спишется: <b>{fmt(pay)}</b> 💰"
     lines = [f"💸 <b>ПЕРЕВОД</b>\n{DIV}", f"<blockquote>{box}</blockquote>"]
     if stage:
@@ -344,18 +344,21 @@ async def xh_text(scope, uid, chat_id, page):
     return f"{head}\n{DIV}\n{body}\n{DIV}\nСтраница {page} из {pages} · переводов: {len(items)}{extra}", page, pages
 
 
-def xh_kb(scope, page, pages, owner):
-    return kb([Btn(text="◀️", callback_data=f"xh:{scope}:{max(1, page - 1)}:{owner}"),
-               Btn(text=f"{page}/{pages}", callback_data=f"xh:{scope}:{page}:{owner}"),
-               Btn(text="▶️", callback_data=f"xh:{scope}:{min(pages, page + 1)}:{owner}")],
-              [close_btn(owner)])
+def xh_kb(scope, page, pages, owner, private=True):
+    rows = [[Btn(text="◀️", callback_data=f"xh:{scope}:{max(1, page - 1)}:{owner}"),
+             Btn(text=f"{page}/{pages}", callback_data=f"xh:{scope}:{page}:{owner}"),
+             Btn(text="▶️", callback_data=f"xh:{scope}:{min(pages, page + 1)}:{owner}")]]
+    if not private:
+        rows.append([Btn(text=("● " if scope == "g" else "") + "👥 Этот чат", callback_data=f"xh:g:1:{owner}"),
+                     Btn(text=("● " if scope == "u" else "") + "🧑 Мои", callback_data=f"xh:u:1:{owner}")])
+    return kb(*rows, [close_btn(owner)])
 
 
-@r.message(Cmd("история переводов", "переводы", "мои переводы", "txlog"))
+@r.message(Cmd("история переводов", "переводы", "мои переводы", "txlog", "transfers"))
 async def xh_cmd(m: Message, args: list):
     scope = "u" if is_private(m.chat) else "g"
     text, page, pages = await xh_text(scope, m.from_user.id, m.chat.id, 1)
-    await say(m, text, markup=xh_kb(scope, page, pages, m.from_user.id))
+    await say(m, text, markup=xh_kb(scope, page, pages, m.from_user.id, is_private(m.chat)))
 
 
 @r.callback_query(F.data.startswith("xh:"))
@@ -365,5 +368,5 @@ async def xh_cb(c: CallbackQuery):
         return await c.answer(NOT_YOURS, show_alert=True)
     text, page, pages = await xh_text(scope, int(owner), c.message.chat.id, int(page))
     with suppress(TelegramBadRequest):
-        await c.message.edit_text(text, reply_markup=xh_kb(scope, page, pages, int(owner)))
+        await c.message.edit_text(text, reply_markup=xh_kb(scope, page, pages, int(owner), is_private(c.message.chat)))
     await c.answer()

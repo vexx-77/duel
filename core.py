@@ -176,6 +176,13 @@ async def err(m, text, markup=None):
 _last_cmd = {}
 ALL_CMDS = set()
 ARGS_OK = set()
+LONG_OK = set()
+
+
+def args_fit(text, w, rest):
+    if not rest:
+        return True
+    return w in ARGS_OK and (w in LONG_OK or (len(rest) <= 3 and "\n" not in (text or "")))
 
 
 def split_cmd(text):
@@ -194,8 +201,10 @@ def split_cmd(text):
 
 
 class Cmd(Filter):
-    def __init__(self, *names, args=False, args_for=()):
+    def __init__(self, *names, args=False, args_for=(), long=False):
         self.names = set(names)
+        if long:
+            LONG_OK.update(names)
         ALL_CMDS.update(names)
         ARGS_OK.update(names if args else args_for)
 
@@ -203,7 +212,7 @@ class Cmd(Filter):
         if not m.text or not m.from_user:
             return False
         w, rest = split_cmd(m.text)
-        if w not in self.names or (rest and w not in ARGS_OK):
+        if w not in self.names or not args_fit(m.text, w, rest):
             return False
         now = time.monotonic()
         if now - _last_cmd.get(m.from_user.id, 0) < FLOOD_DELAY:
@@ -215,7 +224,7 @@ class Cmd(Filter):
 
 def is_cmd(text):
     w, rest = split_cmd(text)
-    return w in ALL_CMDS and (not rest or w in ARGS_OK)
+    return w in ALL_CMDS and args_fit(text, w, rest)
 
 
 LOCK: dict[int, bool] = {}
@@ -319,6 +328,7 @@ class Gate(BaseMiddleware):
             await ensure(u, chat)
             if chat.type in GROUPS:
                 events.touch(chat.id)
+                events.seen(chat.id, u.id)
             if time.time() - _uname_checked.get(u.id, 0) > UNAME_CHECK:
                 _uname_checked[u.id] = time.time()
                 bg(check_usernames(u.id))

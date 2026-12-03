@@ -125,17 +125,19 @@ def first(e):
 async def rp_list(m: Message, args: list):
     row = await store.read(("u", m.from_user.id))
     g = await store.read(("g", m.chat.id)) if not is_private(m.chat) else None
-    lines = [f"🎭 <b>РП-КОМАНДЫ</b>\n{DIV}", "Ответь на сообщение игрока и напиши команду — бот ответит на него.",
-             "<b>Обычные:</b> " + ", ".join(first(e) for e in DB["neutral"].values())]
+    q = lambda body: f"<blockquote expandable>{body}</blockquote>"
     paid = [f"{'✅' if k in row['rp'] else '🔒'} {first(e)} — {fmt(eff(e['p']))} 💰" for k, e in DB["paid"].items()]
-    lines.append("<b>Платные</b> (<code>купить рп имя</code>):\n" + "\n".join(paid))
-    if g and g["rp18"]:
-        lines.append("<b>18+:</b> " + ", ".join(first(e) for e in DB["adult"].values()))
-    if DB["custom"]:
-        lines.append("<b>Свои (от игроков):</b> " + ", ".join(f"<code>{k}</code>" for k in list(DB["custom"])[:40]))
-    lines.append(f"<i>Своя команда: <code>создать рп слово | &lt;my-name&gt; делает что-то с &lt;target-name&gt; 🙂</code> — "
-                 f"{fmt(eff(CUSTOM_PRICE))} 💰, после проверки админом.</i>")
-    await say(m, "\n".join(lines), ttl=0)
+    mine = ["\n<b>Свои, от игроков:</b>\n" + ", ".join(f"<code>{k}</code>" for k in list(DB["custom"])[:60])] if DB["custom"] else []
+    adult = ", ".join(first(e) for e in DB["adult"].values()) if g and g["rp18"] else \
+        "<i>В этом чате 18+ выключено — включает админ бота в настройках группы.</i>"
+    text = (f"🎭 <b>РП-КОМАНДЫ</b>\n{DIV}\n"
+            "Ответь на сообщение игрока и напиши команду — бот ответит на него.\n\n"
+            f"🙂 <b>Обычные</b> · {len(DB['neutral'])}\n" + q(", ".join(first(e) for e in DB["neutral"].values())) +
+            f"\n💎 <b>Платные и свои</b>\n" + q("\n".join(paid) + "\n<i>Купить: <code>купить рп имя</code></i>" + "".join(mine)) +
+            f"\n🔞 <b>18+</b>\n" + q(adult) +
+            f"\n<i>Своя команда: <code>создать рп слово | &lt;my-name&gt; сделал что-то с &lt;target-name&gt; 🙂</code> — "
+            f"{fmt(eff(CUSTOM_PRICE))} 💰, после проверки админом.</i>")
+    await say(m, text, ttl=0, markup=kb([close_btn(m.from_user.id)]))
 
 
 def find_paid(words):
@@ -236,7 +238,7 @@ async def hat_gift(m: Message, args: list):
 BAD = re.compile(r"(https?:|www\.|t\.me|@|://|tg:|\.(?:com|ru|org|me)\b)", re.I)
 
 
-@r.message(Cmd("создать рп", args=True))
+@r.message(Cmd("создать рп", args=True, long=True))
 async def rp_create(m: Message, args: list):
     if not ADMIN_IDS:
         return await err(m, "создание своих команд сейчас недоступно.")
@@ -266,7 +268,8 @@ async def rp_create(m: Message, args: list):
     if res:
         return await err(m, res)
     pid = secrets.token_urlsafe(5)
-    PEND[pid] = {"o": m.from_user.id, "n": name, "t": tpl, "p": price, "ts": time.time()}
+    PEND[pid] = {"o": m.from_user.id, "n": name, "t": tpl, "p": price, "ts": time.time(),
+                 "chat": m.chat.id, "mid": m.message_id, "thr": th(m), "who": clean_name(m.from_user.full_name)}
     jsave(PEND_F, PEND)
     evt("rp_create", u=U(m.from_user), chat=C(m.chat), name=name, text=tpl)
     await say(m, "🎭 Команда отправлена на проверку админу. Если её не одобрят, пули вернутся.")
@@ -303,14 +306,20 @@ async def rp_mod(c: CallbackQuery):
         cur[p["n"]] = {"t": p["t"], "o": p["o"]}
         jsave(CUSTOM_F, cur)
         reload()
-        msg, note = f"✅ Твоя РП-команда <code>{p['n']}</code> одобрена и доступна всем!", "Одобрено"
+        note = "Одобрено"
     else:
         async with store.tx(("u", p["o"])) as t:
             t.w(("u", p["o"]))["coins"] += p["p"]
-        msg, note = f"❌ Команда <code>{p['n']}</code> отклонена, {fmt(p['p'])} 💰 возвращены.", "Отклонено"
+        note = "Отклонено"
     evt("rp_mod", u=U(c.from_user), action=note, name=p["n"])
-    with suppress(Exception):
-        await bot.send_message(p["o"], msg)
+    word = "одобрили" if note == "Одобрено" else "отклонили"
+    try:
+        await bot.send_message(p["o"], f"Вашу РП-команду «<code>{p['n']}</code>» {word}." +
+                               ("" if note == "Одобрено" else f" {fmt(p['p'])} 💰 возвращены."))
+    except Exception:
+        with suppress(Exception):
+            await bot.send_message(p["chat"], f"{mention(p['o'], p.get('who') or 'Игрок')} вашу РП-команду «<code>{p['n']}</code>» {word}.",
+                                   reply_to_message_id=p["mid"], message_thread_id=p.get("thr"))
     with suppress(TelegramBadRequest):
         await c.message.edit_text(f"{note}: <code>{p['n']}</code>")
     await c.answer(note)

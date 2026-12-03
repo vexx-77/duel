@@ -22,6 +22,7 @@ from units import Units
 import hats  # noqa: F401
 import rp  # noqa: F401
 import tourney  # noqa: F401
+import dday  # noqa: F401
 import season
 import games  # noqa: F401
 import social  # noqa: F401
@@ -111,7 +112,8 @@ async def main():
             BotCommand(command="bonus", description="🎁 Ежедневный бонус"),
             BotCommand(command="work", description="🛠 Работа"),
             BotCommand(command="balance", description="💰 Баланс"),
-            BotCommand(command="give", description="💸 Передать монеты"),
+            BotCommand(command="give", description="💸 Передать пули"),
+            BotCommand(command="transfers", description="🧾 История переводов"),
             BotCommand(command="help", description="📖 Меню и правила"),
         ]
         group = [
@@ -136,6 +138,7 @@ async def main():
         bg(season.loop())
         bg(events.loop())
         bg(tourney.loop())
+        bg(dday.loop())
         print("Бот запущен. Ctrl+C — остановить.")
         await dp.start_polling(real, allowed_updates=dp.resolve_used_update_types())
     finally:

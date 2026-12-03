@@ -2,7 +2,7 @@ import asyncio
 import json
 import os
 from contextlib import suppress
-from config import DATA_DIR, GLOBAL_DIR, START_RATING
+from config import DATA_DIR, GLOBAL_DIR, START_COINS, START_RATING
 from util import season_name, season_now
 from storage import store
 from core import public_name
@@ -44,6 +44,7 @@ async def rollover(old, new):
         async with store.tx(("u", uid)) as t:
             p = t.w(("u", uid))
             p["rating"] = START_RATING
+            p["coins"] = START_COINS
             p["medal"] = {"e": MED[winners[uid]], "s": new} if uid in winners else None
         if n % 50 == 49:
             await asyncio.sleep(0)
@@ -61,8 +62,8 @@ async def rollover(old, new):
         lines = []
         for place, (rt, uid) in enumerate(rows):
             lines.append(f"{MED[place]} {public_name(await store.read(('u', uid)))} — <b>{rt}</b> ⭐")
-        text = (f"🏁 <b>СЕЗОН ЗАВЕРШЁН</b> · {season_name(old)}\n━━━━━ ✦ ━━━━━\n" + "\n".join(lines) +
-                "\n\nРейтинг у всех сброшен до 100. Медаль сезона — награда на месяц: слот под неё в меню <code>купить шляпу</code>.")
+        text = (f"🌀 <b>ВАЙБ ЗАКОНЧИЛСЯ</b> · {season_name(old)}\n━━━━━ ✦ ━━━━━\n" + "\n".join(lines) +
+                "\n\nНачался новый вайб: рейтинг и пули у всех сброшены до 100. Медаль вайба — награда на месяц, слот под неё в меню <code>купить шляпу</code>.")
         with suppress(Exception):
             await bot.send_message(gid, text)
 
