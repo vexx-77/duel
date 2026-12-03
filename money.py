@@ -7,6 +7,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton as Btn, Message
 from contextlib import suppress
 from datetime import datetime
 import ctx
+import events
 from config import PAGE_SIZE, PERSONAL_XH_MAX, DAILY_CD, DIV, INFO_TTL, JOBS, MSK, NOT_YOURS, TX_CD, TX_CONFIRM, TX_CONFIRM2, TX_FEE, TX_FREE_DAY, TX_TTL, WORK_CD
 from util import clean_name, esc, hat_tag, dur, fmt, is_junk_id, left, work_mult
 from storage import store
@@ -20,7 +21,7 @@ from ctx import bot, r
 @r.message(Cmd("бонус", "bonus", "daily", "ежедневка"))
 async def daily(m: Message, args: list):
     uid = m.from_user.id
-    amt = random.randint(250, 500)
+    amt = round(random.randint(250, 500) * events.mult())
     done = []
     async with store.tx(("u", uid)) as t:
         wait = DAILY_CD - (time.time() - t.r(("u", uid))["last_daily"])
@@ -261,7 +262,7 @@ async def work(m: Message, args: list):
         if wait <= 0:
             if last:
                 mult = work_mult(time.time() - last)
-            amt = round(amt * mult)
+            amt = round(amt * mult * events.mult())
             p = t.w(("u", uid))
             p["coins"] += amt
             p["last_work"] = time.time()

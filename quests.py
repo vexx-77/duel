@@ -1,3 +1,4 @@
+import events
 from evlog import U, evt
 import random
 from datetime import datetime, timedelta
@@ -73,6 +74,7 @@ def qp(P, events):
                     it["n"] = max(it["n"], val) if ev == "streak" else it["n"] + val
             if it["n"] >= target:
                 it["done"] = True
+                reward = round(reward * events.mult())
                 P["coins"] += reward
                 completed.append((text, reward))
                 evt("quest", u=U(P.get("id")), text=text, reward=reward)

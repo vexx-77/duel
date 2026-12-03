@@ -7,7 +7,7 @@ import secrets
 import time
 import unicodedata
 from contextlib import suppress
-from datetime import datetime
+from datetime import datetime, timedelta
 from config import BAD_IDS, DATA_DIR, GLOBAL_DIR, GROUPS_DIR, MSK, NAME_MAX, RANKS, START_COINS, START_RATING, STAT_KEYS, USERS_DIR, WORK_CURVE
 
 
@@ -81,6 +81,45 @@ def season_name(s):
     return f"{MONTHS[int(s[4:]) - 1]} {s[:4]}"
 
 
+def day_key(back=0):
+    return (datetime.now(MSK) - timedelta(days=back)).strftime("%Y%m%d")
+
+
+ACH = {"first": ("🎖", "первая победа"), "w10": ("🔥", "10 побед подряд"), "d30": ("📆", "30 дней подряд"),
+       "d365": ("🐉", "365 дней подряд")}
+
+
+def give_ach(P, key):
+    if key in P["ach"]:
+        return False
+    P["ach"].append(key)
+    return True
+
+
+def day_hit(P):
+    """Засчитать активный день. Возвращает текст о достижении или None."""
+    ds, today = P["dstreak"], day_key()
+    if ds.get("last") == today:
+        return None
+    n = ds.get("n", 0) + 1 if ds.get("last") == day_key(1) else 1
+    P["dstreak"] = {"n": n, "last": today}
+    if n >= 30 and give_ach(P, "d30"):
+        pass
+    if n >= 365 and give_ach(P, "d365"):
+        if "🐉" not in P["hats"]:
+            P["hats"].append("🐉")
+        P["coins"] += 5000
+        return "🐉 365 дней подряд! Особая шляпа 🐉 и +5 000 💰"
+    return None
+
+
+def day_flame(P):
+    ds = P["dstreak"]
+    if ds.get("n", 0) >= 3 and ds.get("last") in (day_key(), day_key(1)):
+        return f"🔥 {ds['n']}"
+    return ""
+
+
 def hat_tag(row):
     s = row.get("hat") or ""
     m = row.get("medal")
@@ -138,7 +177,7 @@ def default(kind, ids):
     if kind == "gu":
         return {"v": 2, "gid": ids[0], "id": ids[1], "rating": START_RATING, "stats": new_stats(),
                 "created": now}
-    return {"v": 2, "id": ids[0], "title": "", "history": [], "xh": [], "gone": False, "rp18": False, "pin": True, "ev": True, "last_ev": "", "created": now}
+    return {"v": 2, "id": ids[0], "title": "", "history": [], "xh": [], "gone": False, "act": 0.0, "rp18": False, "pin": True, "ev": True, "last_ev": "", "created": now}
 
 
 def games_of(stats):

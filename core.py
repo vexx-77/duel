@@ -6,6 +6,7 @@ from aiogram.filters import Filter
 from aiogram.types import (CallbackQuery, ChatMemberUpdated, InlineKeyboardButton as Btn, InlineKeyboardMarkup, Message)
 from contextlib import suppress
 import ctx
+import events
 from evlog import C, U, evt
 from config import ANON, DEL_TIME, DIV, ERR_TTL, FLOOD_DELAY, GROUPS, INFO_TTL, KEEP_LAST, STALE_TTL, UNAME_CHECK
 from util import clean_name, esc, hat_tag, is_junk_id
@@ -316,6 +317,8 @@ class Gate(BaseMiddleware):
             evt("cb", u=U(u), chat=C(chat), data=event.data)
         try:
             await ensure(u, chat)
+            if chat.type in GROUPS:
+                events.touch(chat.id)
             if time.time() - _uname_checked.get(u.id, 0) > UNAME_CHECK:
                 _uname_checked[u.id] = time.time()
                 bg(check_usernames(u.id))

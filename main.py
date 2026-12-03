@@ -17,6 +17,7 @@ from menus import AWAIT, hist_items, hist_kb, hist_text, parse_date
 from ctx import bot, r
 import evlog
 import quests  # noqa: F401
+import events
 import hats  # noqa: F401
 import season
 import games  # noqa: F401
@@ -124,10 +125,12 @@ async def main():
         with suppress(Exception):
             flags = {k: False for k, f in ChatAdministratorRights.model_fields.items() if f.is_required()}
             flags["can_delete_messages"] = True
+            flags["can_pin_messages"] = True
             await bot.set_my_default_administrator_rights(ChatAdministratorRights(**flags))
         await bot.delete_webhook(drop_pending_updates=True)
         bg(watcher())
         bg(season.loop())
+        bg(events.loop())
         print("Бот запущен. Ctrl+C — остановить.")
         await dp.start_polling(real, allowed_updates=dp.resolve_used_update_types())
     finally:

@@ -6,12 +6,12 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton as Btn, Message
 from contextlib import suppress
 from datetime import datetime
 import ctx
-from evlog import U, evt
-from config import ANON, TX_CD, TX_CONFIRM, TX_CONFIRM2, TX_FEE, TX_FREE_DAY, DICE_FAIR, DIV, DUEL_AIM, DUEL_CHANCE, DUEL_FIRST_SHOT, DUEL_MAX_AIM, GAMES, INPUT_TTL, LOSS_CD, MSK, NOT_YOURS, PAGE_SIZE, RR_CHAMBERS, RR_SPINS, STREAK_BONUS_CAP, TURN_TIMEOUT
+from evlog import C, U, evt
+from config import ADMIN_IDS, ANON, TX_CD, TX_CONFIRM, TX_CONFIRM2, TX_FEE, TX_FREE_DAY, DICE_FAIR, DIV, DUEL_AIM, DUEL_CHANCE, DUEL_FIRST_SHOT, DUEL_MAX_AIM, GAMES, INPUT_TTL, LOSS_CD, MSK, NOT_YOURS, PAGE_SIZE, RR_CHAMBERS, RR_SPINS, STREAK_BONUS_CAP, TURN_TIMEOUT
 from util import dur, fmt, fmt_dt, signed
 from storage import store
 from core import Cmd, close_btn, err, is_private, kb, public_name, say
-from ctx import r
+from ctx import bot, r
 
 
 def onoff(v):
@@ -38,11 +38,56 @@ def settings_kb(row, owner, back=False):
               [Btn(text="◀️ Назад", callback_data=f"h:pm:{owner}")] if back else [close_btn(owner)])
 
 
+async def can_manage(uid, chat_id):
+    if uid in ADMIN_IDS:
+        return True
+    with suppress(Exception):
+        return (await bot.get_chat_member(chat_id, uid)).status == "creator"
+    return False
+
+
+def gs_text(g):
+    return (f"⚙️ <b>НАСТРОЙКИ ГРУППЫ</b>\n{DIV}\n"
+            f"🎉 События дня: {onoff(g['ev'])}\n"
+            f"📌 Закреплять событие: {onoff(g['pin'])}\n"
+            f"🔞 РП 18+: {onoff(g['rp18'])}\n\n"
+            "<i>Менять может владелец чата. РП 18+ включает только админ бота. "
+            "Личные настройки — в личке со мной.</i>")
+
+
+def gs_kb(g, gid, owner):
+    rows = [[Btn(text="🎉 События: " + ("выкл" if g["ev"] else "вкл"), callback_data=f"gs:ev:{gid}:{owner}")],
+            [Btn(text="📌 Закреп: " + ("выкл" if g["pin"] else "вкл"), callback_data=f"gs:pin:{gid}:{owner}")],
+            [Btn(text="🔞 РП 18+: " + ("выкл" if g["rp18"] else "вкл"), callback_data=f"gs:rp18:{gid}:{owner}")]]
+    if ctx.BOT_USERNAME:
+        rows.append([Btn(text="⚙️ Личные настройки", url=f"https://t.me/{ctx.BOT_USERNAME}?start=settings")])
+    return kb(*rows, [close_btn(owner)])
+
+
+@r.callback_query(F.data.startswith("gs:"))
+async def gs_cb(c: CallbackQuery):
+    _, what, gid, owner = c.data.split(":")
+    gid = int(gid)
+    if c.from_user.id != int(owner):
+        return await c.answer(NOT_YOURS, show_alert=True)
+    if what == "rp18" and c.from_user.id not in ADMIN_IDS:
+        return await c.answer("РП 18+ включает только админ бота", show_alert=True)
+    if not await can_manage(c.from_user.id, gid):
+        return await c.answer("Менять настройки может владелец чата", show_alert=True)
+    async with store.tx(("g", gid)) as t:
+        g = t.w(("g", gid))
+        g[what] = not g[what]
+        g = dict(g)
+    evt("setting", u=U(c.from_user), chat=C(c.message.chat), what="группа: " + what, value=str(g[what]))
+    with suppress(TelegramBadRequest):
+        await c.message.edit_text(gs_text(g), reply_markup=gs_kb(g, gid, owner))
+    await c.answer("Сохранено")
+
+
 async def open_settings(m: Message):
     if not is_private(m.chat):
-        markup = kb([Btn(text="⚙️ Открыть в личке", url=f"https://t.me/{ctx.BOT_USERNAME}?start=settings")]) \
-            if ctx.BOT_USERNAME else None
-        return await err(m, "настройки открываются в личке со мной.", markup=markup)
+        g = await store.read(("g", m.chat.id))
+        return await say(m, gs_text(g), markup=gs_kb(g, m.chat.id, m.from_user.id))
     row = await store.read(("u", m.from_user.id))
     await say(m, settings_text(row), markup=settings_kb(row, m.from_user.id))
 

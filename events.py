@@ -1,9 +1,24 @@
+import asyncio
+import json
+import logging
+import os
+import random
 import time
+from contextlib import suppress
+from datetime import datetime
+from config import DATA_DIR, GLOBAL_DIR, MSK
+from storage import store
+from evlog import evt
 
-BOOST = {"until": 0.0, "kind": "", "mult": 1.0, "disc": 0, "cap": 0, "chats": {}}
+BOOST = {"until": 0.0, "kind": "", "mult": 1.0, "disc": 0, "cap": 0}
+ACT = {}
+FILE = os.path.join(GLOBAL_DIR, "event.json")
+LEN = 1800
+FROM_H, TO_H = 8, 20.5
+EVENTS = [("mult", 60), ("disc", 40)]
 
 
-def active(chat=None):
+def active():
     return time.time() < BOOST["until"]
 
 
@@ -16,3 +31,118 @@ def discount(price):
         return price
     off = min(round(price * BOOST["disc"] / 100), BOOST["cap"])
     return max(1, price - off)
+
+
+def touch(cid):
+    now = time.time()
+    if now - ACT.get(cid, 0) > 600:
+        ACT[cid] = now
+        asyncio.get_running_loop().create_task(_save_act(cid, now))
+
+
+async def _save_act(cid, now):
+    with suppress(Exception):
+        async with store.tx(("g", cid)) as t:
+            t.w(("g", cid))["act"] = now
+
+
+def load():
+    try:
+        with open(FILE, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def save(d):
+    tmp = FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(d, f)
+    os.replace(tmp, FILE)
+
+
+def apply(st):
+    BOOST.update(until=st["end"], kind=st["kind"], mult=2.5, disc=10, cap=200)
+
+
+def hm(ts):
+    return datetime.fromtimestamp(ts, MSK).strftime("%H:%M")
+
+
+def text(st):
+    if st["kind"] == "mult":
+        return (f"🔥 <b>ЗОЛОТЫЕ ПОЛЧАСА</b>\n━━━━━ ✦ ━━━━━\nДо {hm(st['end'])} МСК награды за работу, "
+                "бонус и задания — <b>×2,5</b>!")
+    return (f"🏷 <b>РАСПРОДАЖА</b>\n━━━━━ ✦ ━━━━━\nДо {hm(st['end'])} МСК скидка <b>10%</b> "
+            "(не больше 200 💰) на шляпы и платные РП-команды.")
+
+
+async def chats():
+    out = []
+    now = time.time()
+    for dn in os.listdir(DATA_DIR):
+        if dn.startswith("group_") and dn[6:].lstrip("-").isdigit():
+            gid = int(dn[6:])
+            g = await store.read(("g", gid))
+            if not g["gone"] and g["ev"] and now - max(g["act"], ACT.get(gid, 0)) < 3 * 86400:
+                out.append((gid, g["pin"]))
+    return out
+
+
+async def start(st):
+    from ctx import bot
+    apply(st)
+    st["msgs"] = {}
+    for gid, pin in await chats():
+        try:
+            s = await bot.send_message(gid, text(st))
+        except Exception:
+            continue
+        st["msgs"][str(gid)] = [s.message_id, False]
+        if pin:
+            with suppress(Exception):
+                await bot.pin_chat_message(gid, s.message_id, disable_notification=True)
+                st["msgs"][str(gid)][1] = True
+    st["started"] = True
+    save(st)
+    evt("event", kind=st["kind"], chats=len(st["msgs"]))
+
+
+async def stop(st):
+    from ctx import bot
+    for gid, (mid, pinned) in st.get("msgs", {}).items():
+        if pinned:
+            with suppress(Exception):
+                await bot.unpin_chat_message(int(gid), mid)
+        with suppress(Exception):
+            await bot.send_message(int(gid), "⌛ Событие закончилось. Следующее — в случайное время завтра.",
+                                   reply_to_message_id=mid)
+    st["done"] = True
+    save(st)
+
+
+async def loop():
+    while True:
+        try:
+            st, now = load(), time.time()
+            today = datetime.now(MSK).strftime("%Y%m%d")
+            if st.get("day") != today:
+                d = datetime.now(MSK).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+                at = d + random.uniform(FROM_H, TO_H) * 3600
+                if at < now:
+                    at = now + random.uniform(60, 600) if datetime.now(MSK).hour < 20 else 0
+                kind = random.choices([k for k, _ in EVENTS], [w for _, w in EVENTS])[0]
+                st = {"day": today, "at": at, "end": at + LEN, "kind": kind, "started": False, "done": not at}
+                save(st)
+            if st.get("started") and not st.get("done"):
+                if now < st["end"]:
+                    apply(st)
+                else:
+                    await stop(st)
+            elif not st.get("started") and not st.get("done") and now >= st["at"]:
+                await start(st)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logging.exception("events")
+        await asyncio.sleep(20)

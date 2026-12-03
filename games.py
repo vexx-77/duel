@@ -12,7 +12,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 import ctx
 from config import BOT_NAME, CANCEL_TTL, CHALLENGE_TIMEOUT, DICE_ANIM, DICE_FAIR, DIV, DUEL_AIM, DUEL_CHANCE, DUEL_DRAW_AT, DUEL_FIRST_SHOT, DUEL_LONG_AT, DUEL_MAX_AIM, DUEL_MISS, ELO_K, ELO_SCALE, FLEE_CONFIRM, GAMES, LOSS_CD, LOSS_RATIO, REFUSE_CD, NOT_YOURS, PENDING_TTL, PERSONAL_HISTORY_MAX, RESULT_TTL, RR_CHAMBERS, RR_SPINS, STAT_COLS, STREAK_BONUS_CAP, TURN_TIMEOUT, WATCH_EVERY
-from util import clean_name, dur, esc, fmt, left
+from util import clean_name, day_hit, dur, esc, fmt, give_ach, left
 from storage import store
 from core import Cmd, _del, bg, ensure, err, is_private, kb, me, mention, parse_amount, say, schedule, th, track, unschedule
 from quests import qp
@@ -428,6 +428,10 @@ async def finish(g: Game, w, l, why):
         Wg["streak"] = st
         Wg["best_streak"] = max(Wg["best_streak"], st)
         Lg["streak"] = 0
+        ach_txt = day_hit(Wg)
+        give_ach(Wg, "first")
+        if st >= 10:
+            give_ach(Wg, "w10")
         bonus = min(STREAK_BONUS_CAP, 50 * st) if st % 3 == 0 else 0
         for x in (Wg, Lg):
             x["frozen"] = max(0, x["frozen"] - g.stake)
@@ -456,6 +460,8 @@ async def finish(g: Game, w, l, why):
                 f"     {delta_text(loss_c, loss_g, '−')} · отдых {LOSS_CD} сек"]
     if bonus:
         g.result.append(f"🔥 Серия из {st} побед · +{fmt(bonus)} 💰")
+    if ach_txt:
+        g.result.append(f"{g.m(w)}: {ach_txt}")
     for qu, qt, qr in quest_done:
         g.result.append(f"🎯 {g.m(qu)}: «{qt}» · +{fmt(qr)} 💰")
     release(g)
