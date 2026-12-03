@@ -3,7 +3,7 @@ from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import CallbackQuery, InlineKeyboardButton as Btn, Message
 from contextlib import suppress
 from config import DIV, NOT_YOURS, STAT_COLS, TOP_SIZE
-from util import age_text, fmt, fmt_dt, is_junk_id, rank, winrate
+from util import age_text, fmt, fmt_dt, is_junk_id, rank, signed, winrate
 from storage import store
 from core import Cmd, _del, bg, close_btn, ensure, err, is_private, kb, me, mention, public_name, say, unschedule
 from pick import PICK_HANDLERS, lookup_arg, resolve_user
@@ -19,6 +19,27 @@ def pair_line(label, local, glob, private):
 
 def wl(stats, w, l):
     return f"{stats[w]}–{stats[l]} ({winrate(stats[w], stats[l])})"
+
+
+SPARK = "▁▂▃▄▅▆▇█"
+
+
+def form_line(pg, uid, n=20):
+    deltas = []
+    for e in pg["history"][-n:]:
+        row = next((x for x in e.get("p", []) if x[0] == uid), None)
+        if row is not None:
+            deltas.append(row[2])
+    if len(deltas) < 3:
+        return None
+    series, cur = [], pg["rating"]
+    for d in reversed(deltas):
+        series.append(cur)
+        cur -= d
+    series.reverse()
+    lo, hi = min(series), max(series)
+    bars = "".join(SPARK[3] if hi == lo else SPARK[round((v - lo) / (hi - lo) * 7)] for v in series)
+    return f"📈 Форма: <code>{bars}</code> ({signed(pg['rating'] - cur)} за {len(deltas)} игр)"
 
 
 @r.message(Cmd("профиль", "проф", "стата", "profile", "me"))
@@ -66,6 +87,9 @@ async def profile(m: Message, args: list, forced=None):
              "<blockquote>" + "\n".join(main_block) + "</blockquote>",
              "<blockquote>" + "\n".join(stat_block) + "</blockquote>",
              f"📅 В боте с <b>{fmt_dt(pg['created'])}</b> МСК ({age_text(pg['created'])})"]
+    form = form_line(pg, uid)
+    if form:
+        lines.insert(-1, form)
     if not private:
         lines.append("<i>🌍 — по всем чатам</i>")
     await say(m, "\n".join(lines), markup=kb([close_btn(m.from_user.id)]))

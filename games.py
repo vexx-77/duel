@@ -11,7 +11,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton as Btn, Message, R
 from contextlib import suppress
 from dataclasses import dataclass, field
 import ctx
-from config import SNUB_MAX, SNUB_MIN, SNUB_STEP, SNUB_WINDOW, BOT_NAME, CANCEL_TTL, CHALLENGE_TIMEOUT, DICE_ANIM, DICE_FAIR, DIV, DUEL_AIM, DUEL_CHANCE, DUEL_DRAW_AT, DUEL_FIRST_SHOT, DUEL_LONG_AT, DUEL_MAX_AIM, DUEL_MISS, ELO_K, FLEE_CONFIRM, GAMES, GROUP_HISTORY_MAX, LOSS_CD, LOSS_RATIO, NOT_YOURS, PENDING_TTL, PERSONAL_HISTORY_MAX, RESULT_TTL, RR_CHAMBERS, RR_SPINS, STAT_COLS, STREAK_BONUS_CAP, TURN_TIMEOUT, WATCH_EVERY
+from config import BOT_NAME, CANCEL_TTL, CHALLENGE_TIMEOUT, DICE_ANIM, DICE_FAIR, DIV, DUEL_AIM, DUEL_CHANCE, DUEL_DRAW_AT, DUEL_FIRST_SHOT, DUEL_LONG_AT, DUEL_MAX_AIM, DUEL_MISS, ELO_K, FLEE_CONFIRM, GAMES, GROUP_HISTORY_MAX, LOSS_CD, LOSS_RATIO, NOT_YOURS, PENDING_TTL, PERSONAL_HISTORY_MAX, RESULT_TTL, RR_CHAMBERS, RR_SPINS, STAT_COLS, STREAK_BONUS_CAP, TURN_TIMEOUT, WATCH_EVERY
 from util import clean_name, dur, esc, fmt, left
 from storage import store
 from core import Cmd, _del, bg, ensure, err, is_private, kb, me, mention, parse_amount, say, schedule, th, track, unschedule
@@ -83,35 +83,6 @@ OFFER_AT = 240
 GAMES_LIVE: dict[int, Game] = {}
 BUSY: dict[int, int] = {}
 LAST_LOSS: dict[int, float] = {}
-SNUBS: dict[int, dict[int, float]] = {}
-PROPS: dict[int, list] = {}
-
-
-def snub_note(target, proposer):
-    SNUBS.setdefault(target, {})[proposer] = time.time()
-
-
-def snub_count(uid):
-    now = time.time()
-    d = SNUBS.get(uid, {})
-    for k in [k for k, v in d.items() if now - v > SNUB_WINDOW]:
-        d.pop(k, None)
-    return len(d)
-
-
-def props_count(uid):
-    now = time.time()
-    lst = [t for t in PROPS.get(uid, []) if now - t <= SNUB_WINDOW]
-    PROPS[uid] = lst
-    return len(lst)
-
-
-def snub_wait(uid):
-    n, p = snub_count(uid), props_count(uid)
-    if n < SNUB_MIN or p < SNUB_MIN:
-        return 0, 0, n, p
-    pen = min(SNUB_MAX, SNUB_STEP * (min(n, p) - SNUB_MIN + 1))
-    return pen - (time.time() - PROPS[uid][-1]), pen, n, p
 SEQ = itertools.count(1)
 
 
@@ -391,8 +362,6 @@ async def _timeout(g: Game, ver, sec):
         if g.ver != ver or g.id not in GAMES_LIVE:
             return
         if g.state == "wait":
-            if g.b:
-                snub_note(g.b, g.a)
             await close_simple(g, "⌛ Никто не принял вызов.")
         elif g.state == "fight" and g.kind != "dice":
             u = g.turn
@@ -768,14 +737,6 @@ async def challenge(m: Message, args: list, kind: str, forced=None):
         return
     if u.id not in BUSY and (w := loss_wait(u.id)) > 0:
         return await err(m, f"после поражения короткая пауза — ещё {int(w) + 1} сек.")
-    if u.id not in BUSY:
-        w, pen, n, p = snub_wait(u.id)
-        if w > 0:
-            return await err(m, f"между твоими вызовами пауза {pen} сек: за последние {SNUB_WINDOW // 3600} ч "
-                                f"ты предложил(а) игр — {p}, а заявки от {n} разных игроков отклонены или "
-                                f"остались без ответа. Ещё {int(w) + 1} сек. "
-                                f"Пауза проходит сама или после принятия вызова.")
-        PROPS.setdefault(u.id, []).append(time.time())
     tid = tname = None
     rep = m.reply_to_message
     if rep and rep.from_user and not rep.from_user.is_bot and not rep.forum_topic_created:
@@ -900,7 +861,6 @@ async def on_wait(c: CallbackQuery, g: Game, act, user):
             return await close_simple(g, f"✖️ {esc(g.an)} отменяет вызов.")
         if u == g.b:
             await c.answer()
-            snub_note(g.b, g.a)
             return await close_simple(g, f"🐔 {g.m(g.b)} отказывается от вызова.")
         return await c.answer(NOT_YOURS, show_alert=True)
     if act == "bot":
@@ -913,7 +873,6 @@ async def on_wait(c: CallbackQuery, g: Game, act, user):
         return await c.answer("Этот вызов не для тебя", show_alert=True)
     if u in BUSY:
         return await c.answer("Ты уже в другой игре", show_alert=True)
-    SNUBS.get(u, {}).pop(g.a, None)
     BUSY[u] = g.id
     frozen = False
     try:
