@@ -939,7 +939,7 @@ async def on_rr(c: CallbackQuery, g: Game, act, u):
         if not g.spins.get(u, 0):
             return await c.answer("Перекрут уже потрачен", show_alert=True)
         g.spins[u] -= 1
-        was = " ".join("○" if i < g.pulls else ("×" if i == g.bullet else "●") for i in range(RR_CHAMBERS))
+        was = " ".join("○" if i < g.pulls else ("💥" if i == g.bullet else "●") for i in range(RR_CHAMBERS))
         rr_spin(g)
         g.log.append(f"🔄 {g.m(u)} раскручивает барабан (было: {was})")
         arm(g)
