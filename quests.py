@@ -19,6 +19,7 @@ DAILY = {
     "d_dice": ("play", "dice", 1, 100, "Сыграй в кубик"),
     "d_work": ("work", None, 1, 80, "Сходи на работу"),
     "d_bonus": ("bonus", None, 1, 60, "Забери ежедневный бонус"),
+    "d_opp": ("opp", None, 2, 150, "Победи 2 разных игроков"),
 }
 WEEKLY = {
     "w_play": ("play", None, 12, 500, "Сыграй 12 игр"),
@@ -29,6 +30,7 @@ WEEKLY = {
     "w_streak": ("streak", None, 3, 800, "Победная серия из 3 игр"),
     "w_earn": ("earn", None, 600, 700, "Выиграй на ставках 600 💰"),
     "w_work": ("work", None, 5, 400, "Сходи на работу 5 раз"),
+    "w_opp": ("opp", None, 4, 800, "Победи 4 разных игроков"),
 }
 MONTHLY = {
     "m_play": ("play", None, 60, 2500, "Сыграй 60 игр"),
@@ -36,6 +38,7 @@ MONTHLY = {
     "m_streak": ("streak", None, 6, 3500, "Победная серия из 6 игр"),
     "m_earn": ("earn", None, 5000, 4000, "Выиграй на ставках 5 000 💰"),
     "m_work": ("work", None, 30, 2000, "Сходи на работу 30 раз"),
+    "m_opp": ("opp", None, 10, 3800, "Победи 10 разных игроков"),
     "m_duel": ("win", "duel", 15, 3000, "Выиграй 15 дуэлей"),
     "m_rr": ("win", "rr", 10, 3000, "Выиграй 10 раз в рулетке"),
     "m_dice": ("win", "dice", 15, 3000, "Выиграй 15 раз в кубик"),
@@ -70,7 +73,12 @@ def qp(P, events):
                 continue
             ev, kind, target, reward, text = df
             for e, k, val in events:
-                if e == ev and (kind is None or kind == k):
+                if e == "opp" and ev == "opp":
+                    ids = it.setdefault("s", [])
+                    if k not in ids:
+                        ids.append(k)
+                    it["n"] = len(ids)
+                elif e == ev and (kind is None or kind == k):
                     it["n"] = max(it["n"], val) if ev == "streak" else it["n"] + val
             if it["n"] >= target:
                 it["done"] = True

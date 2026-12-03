@@ -18,6 +18,7 @@ from ctx import bot, r
 import evlog
 import quests  # noqa: F401
 import events
+from units import Units
 import hats  # noqa: F401
 import season
 import games  # noqa: F401
@@ -91,6 +92,7 @@ async def main():
     evlog.start()
     evt("start")
     real = Bot(TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML, link_preview_is_disabled=True))
+    real.session.middleware(Units())
     ctx.bot.set(real)
     dp = Dispatcher()
     dp.message.outer_middleware(Gate())

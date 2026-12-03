@@ -90,7 +90,7 @@ def xfer_kb(token, p, final):
 
 
 def short_text(pay, coins):
-    return f"не хватает монет — нужно {fmt(pay)} 💰, у тебя {fmt(coins)} (не хватает {fmt(pay - coins)})"
+    return f"не хватает пуль — нужно {fmt(pay)} 💰, у тебя {fmt(coins)} (не хватает {fmt(pay - coins)})"
 
 
 async def do_transfer(sid, tid, amt, recv, chat=None):
@@ -129,7 +129,7 @@ async def give_cmd(m: Message, args: list, forced=None):
     rep_ = m.reply_to_message
     if rep_ and rep_.from_user and not is_private(m.chat) and not rep_.forum_topic_created:
         if rep_.from_user.id == ctx.BOT_ID or rep_.from_user.is_bot:
-            return await err(m, "боты монеты не принимают.")
+            return await err(m, "боты пули не принимают.")
         await ensure(rep_.from_user, m.chat)
         tid, tname = rep_.from_user.id, clean_name(rep_.from_user.full_name)
     p = await store.read(("u", sid))
@@ -277,7 +277,7 @@ async def work(m: Message, args: list):
 PICK_HANDLERS["give"] = give_cmd
 
 
-@r.message(Cmd("баланс", "деньги", "монеты", "кошелёк", "кошелек", "счёт", "счет", "бабки", "bal", "balance", "money", args=True))
+@r.message(Cmd("баланс", "деньги", "монеты", "пули", "кошелёк", "кошелек", "счёт", "счет", "бабки", "bal", "balance", "money", args=True))
 async def balance_cmd(m: Message, args: list, forced=None):
     private = is_private(m.chat)
     rep = m.reply_to_message

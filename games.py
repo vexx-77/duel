@@ -16,6 +16,7 @@ from util import clean_name, day_hit, dur, esc, fmt, give_ach, left
 from storage import store
 from core import Cmd, _del, bg, ensure, err, is_private, kb, me, mention, parse_amount, say, schedule, th, track, unschedule
 from quests import qp
+from units import plural
 from evlog import C, U, evt
 from pick import PICK_HANDLERS, lookup_arg, is_amount, resolve_user
 from ctx import bot, r
@@ -132,13 +133,13 @@ def head_line(g: Game):
     if not g.stake:
         return f"{g.title()} · ⭐ на рейтинг"
     bank = g.stake * 2 if g.state != "wait" else g.stake
-    return f"{g.title()} · 💰 <b>{fmt(bank)}</b>"
+    return f"{g.title()} · 💰 <b>{fmt(bank)} {plural(bank)}</b>"
 
 
 def game_text(g: Game):
     if g.state == "wait":
         tgt = mention(g.b, g.bn) if g.b else "<i>любой желающий</i>"
-        st = f"💰 Ставка: <b>{fmt(g.stake)}</b>" if g.stake else "⭐ Ставка: только рейтинг"
+        st = f"💰 Ставка: <b>{fmt(g.stake)} {plural(g.stake)}</b>" if g.stake else "⭐ Ставка: только рейтинг"
         fair = f"\n{DICE_FAIR}" if g.kind == "dice" else ""
         return (f"{g.title()}\n{DIV}\n"
                 f"{esc(g.an)} бросает вызов\n"
@@ -442,7 +443,7 @@ async def finish(g: Game, w, l, why):
         for s_ in (Lg["stats"], Lc["stats"]):
             s_[lcol] += 1
             s_["lost"] += g.stake
-        evw = [("play", g.kind, 1), ("win", g.kind, 1), ("streak", None, st)]
+        evw = [("play", g.kind, 1), ("win", g.kind, 1), ("streak", None, st), ("opp", l, 1)]
         if g.stake:
             evw.append(("earn", None, g.stake))
         quest_done = [(w, *c) for c in qp(Wg, evw)] + [(l, *c) for c in qp(Lg, [("play", g.kind, 1)])]
@@ -690,7 +691,7 @@ async def make_game(chat_id, thread, user, kind, tid, tname, stake, cmd_msg):
         if not await freeze(user.id, stake):
             BUSY.pop(user.id, None)
             p = await store.read(("u", user.id))
-            return f"не хватает монет — у тебя {fmt(p['coins'])} 💰"
+            return f"не хватает пуль — у тебя {fmt(p['coins'])} 💰"
     except BaseException:
         BUSY.pop(user.id, None)
         raise

@@ -79,7 +79,7 @@ async def profile(m: Message, args: list, forced=None):
     status = " · ⚔️ в игре" if uid in BUSY else ""
     frozen = f" · ❄️ {fmt(pg['frozen'])}" if pg["frozen"] else ""
     main_block = [pair_line("⭐ Рейтинг", f"<b>{pc['rating']}</b>", f"<b>{pg['rating']}</b>", private),
-                  f"💰 Монеты: <b>{fmt(pg['coins'])}</b>{frozen}",
+                  f"💰 Пули: <b>{fmt(pg['coins'])}</b>{frozen}",
                   f"🔥 Серия побед: <b>{pg['streak']}</b> (рекорд {pg['best_streak']})"]
     stat_block = [pair_line(label, wl(sc, w, l), wl(sg, w, l), private)
                   for label, (w, l) in (("🎯 Дуэли", STAT_COLS["duel"]), ("🔫 Рулетка", STAT_COLS["rr"]),
@@ -127,7 +127,7 @@ async def top_text(chat_id, col, uid, title=""):
                 if i in store.gidx and (v[1] or store.gidx[i]["eco"])]
     rows.sort(key=lambda x: (-x[1], x[0]))
     where = "🏆 ТОП ЧАТА" + (f" · {esc(title)}" if title else "")
-    what = "по рейтингу ⭐" if col == "rating" else "по монетам 💰"
+    what = "по рейтингу ⭐" if col == "rating" else "по пулям 💰"
     med = ["🥇", "🥈", "🥉"]
     body = []
     for n, (i, v) in enumerate(rows[:TOP_SIZE]):
@@ -144,7 +144,7 @@ async def top_text(chat_id, col, uid, title=""):
 
 def top_kb(col, owner, cid, many=False):
     rows = [[Btn(text=("● " if col == "rating" else "") + "⭐ Рейтинг", callback_data=f"top:rating:{owner}:{cid}"),
-             Btn(text=("● " if col == "coins" else "") + "💰 Монеты", callback_data=f"top:coins:{owner}:{cid}")]]
+             Btn(text=("● " if col == "coins" else "") + "💰 Пули", callback_data=f"top:coins:{owner}:{cid}")]]
     if many:
         rows.append([Btn(text="◀️ К чатам", callback_data=f"top:{col}:{owner}:0")])
     rows.append([close_btn(owner)])
@@ -163,7 +163,7 @@ async def top_view(col, uid, cid, chats):
 
 @r.message(Cmd("топ", "top", "рейтинг", args=True))
 async def top(m: Message, args: list):
-    col = "coins" if args and args[0].lower() in ("богачей", "денег", "монет", "деньги", "coins") else "rating"
+    col = "coins" if args and args[0].lower() in ("богачей", "денег", "монет", "пуль", "пули", "деньги", "coins") else "rating"
     uid = m.from_user.id
     if not is_private(m.chat):
         return await say(m, await top_text(m.chat.id, col, uid), markup=top_kb(col, uid, m.chat.id))
