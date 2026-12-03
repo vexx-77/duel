@@ -6,6 +6,7 @@ from aiogram.filters import Filter
 from aiogram.types import (CallbackQuery, ChatMemberUpdated, InlineKeyboardButton as Btn, InlineKeyboardMarkup, Message)
 from contextlib import suppress
 import ctx
+from evlog import C, U, evt
 from config import ANON, DEL_TIME, DIV, ERR_TTL, FLOOD_DELAY, GROUPS, INFO_TTL, KEEP_LAST, STALE_TTL, UNAME_CHECK
 from util import clean_name, esc, is_junk_id
 from storage import store
@@ -173,43 +174,47 @@ async def err(m, text, markup=None):
 
 _last_cmd = {}
 ALL_CMDS = set()
+ARGS_OK = set()
+
+
+def split_cmd(text):
+    parts = (text or "").split()
+    if not parts:
+        return None, []
+    w = parts[0].lower()
+    if w[0] in "/!.":
+        w = w[1:]
+    w = w.split("@")[0]
+    n = 1
+    if len(parts) > 1 and f"{w} {parts[1].lower()}" in ALL_CMDS:
+        w = f"{w} {parts[1].lower()}"
+        n = 2
+    return w, parts[n:]
 
 
 class Cmd(Filter):
-    def __init__(self, *names):
+    def __init__(self, *names, args=False, args_for=()):
         self.names = set(names)
         ALL_CMDS.update(names)
+        ARGS_OK.update(names if args else args_for)
 
     async def __call__(self, m: Message):
         if not m.text or not m.from_user:
             return False
-        parts = m.text.split()
-        w = parts[0].lower()
-        if w[0] in "/!.":
-            w = w[1:]
-        w = w.split("@")[0]
-        n = 1
-        if len(parts) > 1 and f"{w} {parts[1].lower()}" in self.names:
-            w = f"{w} {parts[1].lower()}"
-            n = 2
-        if w not in self.names:
+        w, rest = split_cmd(m.text)
+        if w not in self.names or (rest and w not in ARGS_OK):
             return False
         now = time.monotonic()
         if now - _last_cmd.get(m.from_user.id, 0) < FLOOD_DELAY:
             return False
         _last_cmd[m.from_user.id] = now
-        return {"args": parts[n:]}
+        evt("cmd", u=U(m.from_user), chat=C(m.chat), text=m.text[:200])
+        return {"args": rest}
 
 
 def is_cmd(text):
-    if not text:
-        return False
-    parts = text.split()
-    w = parts[0].lower()
-    if w[0] in "/!.":
-        w = w[1:]
-    w = w.split("@")[0]
-    return w in ALL_CMDS or (len(parts) > 1 and f"{w} {parts[1].lower()}" in ALL_CMDS)
+    w, rest = split_cmd(text)
+    return w in ALL_CMDS and (not rest or w in ARGS_OK)
 
 
 LOCK: dict[int, bool] = {}
@@ -308,6 +313,7 @@ class Gate(BaseMiddleware):
             return
         if isinstance(event, CallbackQuery):
             bump(chat.id, msg.message_id)
+            evt("cb", u=U(u), chat=C(chat), data=event.data)
         try:
             await ensure(u, chat)
             if time.time() - _uname_checked.get(u.id, 0) > UNAME_CHECK:
@@ -325,6 +331,7 @@ class Gate(BaseMiddleware):
 async def on_my_member(e: ChatMemberUpdated):
     if e.chat.type not in GROUPS:
         return
+    evt("chat_member", u=U(e.from_user), chat=C(e.chat), status=e.new_chat_member.status)
     if e.new_chat_member.status not in ("member", "administrator", "restricted"):
         LOCK.pop(e.chat.id, None)
         return

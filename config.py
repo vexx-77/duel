@@ -6,6 +6,8 @@ from dotenv import load_dotenv
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(BASE_DIR, "data")
 GLOBAL_DIR = os.path.join(DATA_DIR, "global")
+LOG_DIR = os.path.join(DATA_DIR, "logs")
+LOG_MAX = 20 * 1024 * 1024
 USERS_DIR = os.path.join(GLOBAL_DIR, "users")
 GROUPS_DIR = os.path.join(GLOBAL_DIR, "groups")
 for _d in (DATA_DIR, USERS_DIR, GROUPS_DIR):
@@ -61,7 +63,8 @@ UNAME_CHECK = 6 * 3600
 NAME_MAX = 20
 TOP_SIZE = 10
 PAGE_SIZE = 10
-GROUP_HISTORY_MAX = 100
+PERSONAL_XH_MAX = 1000
+REFUSE_CD = 600
 PERSONAL_HISTORY_MAX = 1000
 WATCH_EVERY = 20
 PENDING_TTL = 300

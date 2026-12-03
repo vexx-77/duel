@@ -6,7 +6,8 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton as Btn, Message
 from contextlib import suppress
 from datetime import datetime
 import ctx
-from config import ANON, TX_CD, TX_CONFIRM, TX_CONFIRM2, TX_FEE, TX_FREE_DAY, DICE_FAIR, DIV, DUEL_AIM, DUEL_CHANCE, DUEL_FIRST_SHOT, DUEL_MAX_AIM, GAMES, GROUP_HISTORY_MAX, INPUT_TTL, LOSS_CD, MSK, NOT_YOURS, PAGE_SIZE, RR_CHAMBERS, RR_SPINS, STREAK_BONUS_CAP, TURN_TIMEOUT
+from evlog import U, evt
+from config import ANON, TX_CD, TX_CONFIRM, TX_CONFIRM2, TX_FEE, TX_FREE_DAY, DICE_FAIR, DIV, DUEL_AIM, DUEL_CHANCE, DUEL_FIRST_SHOT, DUEL_MAX_AIM, GAMES, INPUT_TTL, LOSS_CD, MSK, NOT_YOURS, PAGE_SIZE, RR_CHAMBERS, RR_SPINS, STREAK_BONUS_CAP, TURN_TIMEOUT
 from util import dur, fmt, fmt_dt, signed
 from storage import store
 from core import Cmd, close_btn, err, is_private, kb, public_name, say
@@ -67,6 +68,7 @@ async def settings_cb(c: CallbackQuery):
             p = t.w(("u", uid))
             p["fee_recv"] = not p["fee_recv"]
         row = dict(t.r(("u", uid)))
+    evt("setting", u=U(c.from_user), what=what, value=str({"link": not row["hide_link"], "anon": row["anon"], "fee": row["fee_recv"]}.get(what)))
     with suppress(TelegramBadRequest):
         await c.message.edit_text(settings_text(row), reply_markup=settings_kb(row, owner))
     await c.answer("Сохранено" if what in ("link", "anon", "fee") else None)
@@ -117,7 +119,7 @@ async def hist_text(scope, uid, chat_id, page, note=""):
             if p[0] not in rows:
                 rows[p[0]] = await store.read(("u", p[0]))
     head = "📜 <b>ИСТОРИЯ ИГР</b> · все чаты" if scope == "u" else \
-        f"📜 <b>ИСТОРИЯ ЧАТА</b> · последние {GROUP_HISTORY_MAX}"
+        f"📜 <b>ИСТОРИЯ ЧАТА</b>"
     body = "\n".join(hist_entry(e, rows, uid, scope) for e in chunk) if chunk else "<i>игр пока нет</i>"
     return f"{head}\n{DIV}\n{body}\n{DIV}\nСтраница {page} из {pages} · игр: {len(items)}{note}", page, pages
 
@@ -191,7 +193,9 @@ HELP = {
 📋 <code>задания</code> — ежедневные, недельные, месячные
 🎁 <code>бонус</code> — раз в сутки
 🛠 <code>работа</code> — раз в 3 часа
-💸 <code>передать 500 ник</code> — перевод монет</blockquote>
+💰 <code>баланс</code> — свой или чужой
+💸 <code>передать 500 ник</code> — перевод монет
+🧾 <code>переводы</code> — история переводов</blockquote>
 <i>Правила каждой игры — кнопками ниже 👇</i>""",
     "pm": f"""🎰 <b>ИГРОВОЙ КЛУБ</b>
 {DIV}
@@ -276,7 +280,7 @@ def help_kb(sec, owner, private):
     return kb(*rows)
 
 
-@r.message(Cmd("помощь", "help", "start", "команды", "меню", "игра"))
+@r.message(Cmd("помощь", "help", "start", "команды", "меню", "игра", args_for=("start",)))
 async def help_cmd(m: Message, args: list):
     private = is_private(m.chat)
     if private and args and args[0] == "settings":

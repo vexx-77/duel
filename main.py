@@ -10,10 +10,12 @@ from datetime import datetime
 import ctx
 from config import MSK, PAGE_SIZE, TOKEN
 from storage import store
+from evlog import evt
 from core import Gate, _del, _tasks, bg, err, is_cmd, is_private
 from games import GAMES_LIVE, close_simple, watcher
 from menus import AWAIT, hist_items, hist_kb, hist_text, parse_date
 from ctx import bot, r
+import evlog
 import quests  # noqa: F401
 import games  # noqa: F401
 import social  # noqa: F401
@@ -69,8 +71,10 @@ async def cancel_all(text):
 async def shutdown():
     with suppress(Exception):
         await asyncio.wait_for(cancel_all("🛑 Бот выключен, игра отменена, ставки возвращены."), 20)
+    evt("stop")
     for t in list(_tasks):
         t.cancel()
+    evlog.stop()
     if bot:
         with suppress(Exception):
             await bot.session.close()
@@ -81,6 +85,8 @@ async def main():
     if not TOKEN:
         raise SystemExit("Заполни token в .env")
     await store.startup()
+    evlog.start()
+    evt("start")
     real = Bot(TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML, link_preview_is_disabled=True))
     ctx.bot.set(real)
     dp = Dispatcher()
@@ -97,6 +103,7 @@ async def main():
             BotCommand(command="history", description="📜 История игр"),
             BotCommand(command="bonus", description="🎁 Ежедневный бонус"),
             BotCommand(command="work", description="🛠 Работа"),
+            BotCommand(command="balance", description="💰 Баланс"),
             BotCommand(command="give", description="💸 Передать монеты"),
             BotCommand(command="help", description="📖 Меню и правила"),
         ]

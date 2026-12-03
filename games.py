@@ -11,11 +11,12 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton as Btn, Message, R
 from contextlib import suppress
 from dataclasses import dataclass, field
 import ctx
-from config import BOT_NAME, CANCEL_TTL, CHALLENGE_TIMEOUT, DICE_ANIM, DICE_FAIR, DIV, DUEL_AIM, DUEL_CHANCE, DUEL_DRAW_AT, DUEL_FIRST_SHOT, DUEL_LONG_AT, DUEL_MAX_AIM, DUEL_MISS, ELO_K, ELO_SCALE, FLEE_CONFIRM, GAMES, GROUP_HISTORY_MAX, LOSS_CD, LOSS_RATIO, NOT_YOURS, PENDING_TTL, PERSONAL_HISTORY_MAX, RESULT_TTL, RR_CHAMBERS, RR_SPINS, STAT_COLS, STREAK_BONUS_CAP, TURN_TIMEOUT, WATCH_EVERY
+from config import BOT_NAME, CANCEL_TTL, CHALLENGE_TIMEOUT, DICE_ANIM, DICE_FAIR, DIV, DUEL_AIM, DUEL_CHANCE, DUEL_DRAW_AT, DUEL_FIRST_SHOT, DUEL_LONG_AT, DUEL_MAX_AIM, DUEL_MISS, ELO_K, ELO_SCALE, FLEE_CONFIRM, GAMES, LOSS_CD, LOSS_RATIO, REFUSE_CD, NOT_YOURS, PENDING_TTL, PERSONAL_HISTORY_MAX, RESULT_TTL, RR_CHAMBERS, RR_SPINS, STAT_COLS, STREAK_BONUS_CAP, TURN_TIMEOUT, WATCH_EVERY
 from util import clean_name, dur, esc, fmt, left
 from storage import store
 from core import Cmd, _del, bg, ensure, err, is_private, kb, me, mention, parse_amount, say, schedule, th, track, unschedule
 from quests import qp
+from evlog import C, U, evt
 from pick import PICK_HANDLERS, lookup_arg, is_amount, resolve_user
 from ctx import bot, r
 
@@ -362,7 +363,8 @@ async def _timeout(g: Game, ver, sec):
         if g.ver != ver or g.id not in GAMES_LIVE:
             return
         if g.state == "wait":
-            await close_simple(g, "⌛ Никто не принял вызов.")
+            evt("game_timeout", u=U(g.a), chat=C(g.chat), gid=g.id)
+            await close_simple(g, f"⌛ Вызов для {g.m(g.b)} остался без ответа." if g.b else "⌛ Никто не принял вызов.")
         elif g.state == "fight" and g.kind != "dice":
             u = g.turn
             await finish(g, g.other(u), u, f"⌛ {g.m(u)} не успевает сходить — техническое поражение.")
@@ -376,7 +378,7 @@ def add_hist(lst, entry, limit):
     if any(e.get("id") == entry["id"] for e in lst[-5:]):
         return
     lst.append(entry)
-    if len(lst) > limit:
+    if limit and len(lst) > limit:
         del lst[:-limit]
 
 
@@ -385,10 +387,15 @@ def delta_text(dc, dg, sign):
     return s if dc == dg else f"{s} · 🌍 {sign}{dg}"
 
 
+def plain_log(g):
+    return [re.sub(r"<[^>]+>", "", x) for x in g.log]
+
+
 async def finish_solo(g: Game, w, l, why):
     g.state = "done"
     g.ver += 1
     g.log.append(why)
+    evt("game_end", chat=C(g.chat), game=g.kind, gid=g.id, solo=True, w=U(w), l=U(l), stake=0, moves=plain_log(g))
     g.result = [f"🏆 <b>Победа:</b> {g.m(w)}", f"💀 <b>Поражение:</b> {g.m(l)}",
                 "<i>Тренировка: рейтинг и статистика не меняются</i>"]
     release(g)
@@ -440,7 +447,9 @@ async def finish(g: Game, w, l, why):
                  "p": [[w, gain_c, gain_g, g.stake + bonus], [l, -loss_c, -loss_g, -g.stake]]}
         add_hist(Wg["history"], entry, PERSONAL_HISTORY_MAX)
         add_hist(Lg["history"], entry, PERSONAL_HISTORY_MAX)
-        add_hist(t.w(("g", g.chat))["history"], entry, GROUP_HISTORY_MAX)
+        add_hist(t.w(("g", g.chat))["history"], entry, None)
+    evt("game_end", chat=C(g.chat), game=g.kind, gid=g.id, w=U(w), l=U(l), stake=g.stake, bonus=bonus,
+        elo=[gain_g, -loss_g], moves=plain_log(g))
     money = f" · +{fmt(pot)} 💰" if pot else ""
     g.result = [f"🏆 <b>Победа:</b> {g.m(w)}", f"     {delta_text(gain_c, gain_g, '+')}{money}",
                 f"💀 <b>Поражение:</b> {g.m(l)}",
@@ -471,6 +480,7 @@ async def end_draw(g: Game, notify=True):
         return
     g.state = "done"
     g.ver += 1
+    evt("game_end", chat=C(g.chat), game=g.kind, gid=g.id, w=None, l=None, stake=g.stake, moves=plain_log(g))
     entry = {"id": secrets.token_hex(6), "t": time.time(), "k": g.kind, "c": g.chat, "w": 0,
              "a": g.a, "b": g.b, "s": g.stake, "p": [[g.a, 0, 0, 0], [g.b, 0, 0, 0]]}
     async with store.tx(("u", g.a), ("u", g.b), ("g", g.chat)) as t:
@@ -479,7 +489,7 @@ async def end_draw(g: Game, notify=True):
             u["coins"] += g.stake
             u["frozen"] = max(0, u["frozen"] - g.stake)
             add_hist(u["history"], entry, PERSONAL_HISTORY_MAX)
-        add_hist(t.w(("g", g.chat))["history"], entry, GROUP_HISTORY_MAX)
+        add_hist(t.w(("g", g.chat))["history"], entry, None)
     release(g)
     drop_dice(g)
     if not notify:
@@ -690,12 +700,15 @@ async def make_game(chat_id, thread, user, kind, tid, tname, stake, cmd_msg):
         await unfreeze([user.id], stake)
         return "не получилось отправить вызов, попробуй ещё раз."
     g.msg = s.message_id
+    evt("game_new", u=U(user), chat=C(chat_id), game=kind, stake=stake, gid=g.id,
+        target=({"id": tid, "name": tname, "un": ""} if tid else None))
     track(chat_id, g.msg)
     arm(g)
     return None
 
 
 PENDING: dict[str, dict] = {}
+REFUSED: dict[tuple, float] = {}
 
 
 async def busy_prompt(m: Message, kind, tid, tname, stake):
@@ -764,6 +777,8 @@ async def challenge(m: Message, args: list, kind: str, forced=None):
         tid, tname = got
     if tid == u.id:
         return await err(m, "сам с собой не получится.")
+    if tid and (w := REFUSE_CD - (time.time() - REFUSED.get((u.id, tid), 0))) > 0:
+        return await err(m, f"вызов для {mention(tid, tname)} недавно был отклонён — повторить можно через {left(w)}.")
     res = await make_game(m.chat.id, th(m), u, kind, tid, tname, stake, m.message_id)
     if res == BUSY_MARK:
         return await busy_prompt(m, kind, tid, tname, stake)
@@ -771,17 +786,17 @@ async def challenge(m: Message, args: list, kind: str, forced=None):
         return await err(m, res)
 
 
-@r.message(Cmd("дуэль", "duel", "дуель", "вызов", "дд"))
+@r.message(Cmd("дуэль", "duel", "дуель", "вызов", "дд", args=True))
 async def duel_cmd(m: Message, args: list):
     await challenge(m, args, "duel")
 
 
-@r.message(Cmd("рулетка", "русская рулетка", "роковая рулетка", "русская", "револьвер", "барабан", "roulette", "rr", "рр"))
+@r.message(Cmd("рулетка", "русская рулетка", "роковая рулетка", "русская", "револьвер", "барабан", "roulette", "rr", "рр", args=True))
 async def rr_cmd(m: Message, args: list):
     await challenge(m, args, "rr")
 
 
-@r.message(Cmd("кубик", "кубики", "кубы", "кости", "dice", "куб", "кк"))
+@r.message(Cmd("кубик", "кубики", "кубы", "кости", "dice", "куб", "кк", args=True))
 async def dice_cmd(m: Message, args: list):
     await challenge(m, args, "dice")
 
@@ -858,9 +873,12 @@ async def on_wait(c: CallbackQuery, g: Game, act, user):
     if act == "no":
         if u == g.a:
             await c.answer("Вызов отменён")
+            evt("game_cancel", u=U(user), chat=C(g.chat), gid=g.id)
             return await close_simple(g, f"✖️ {esc(g.an)} отменяет вызов.")
         if u == g.b:
             await c.answer()
+            REFUSED[(g.a, g.b)] = time.time()
+            evt("game_decline", u=U(user), chat=C(g.chat), gid=g.id, to=U(g.a))
             return await close_simple(g, f"🐔 {g.m(g.b)} отказывается от вызова.")
         return await c.answer(NOT_YOURS, show_alert=True)
     if act == "bot":
@@ -888,6 +906,7 @@ async def on_wait(c: CallbackQuery, g: Game, act, user):
             await unfreeze([u], g.stake)
         raise
     g.b, g.bn = u, clean_name(user.full_name)
+    evt("game_accept", u=U(user), chat=C(g.chat), gid=g.id)
     g.turn = random.choice([g.a, g.b])
     g.state = "fight"
     if g.kind == "rr":

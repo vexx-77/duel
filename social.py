@@ -3,7 +3,7 @@ from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import CallbackQuery, InlineKeyboardButton as Btn, Message
 from contextlib import suppress
 from config import DIV, NOT_YOURS, STAT_COLS, TOP_SIZE
-from util import age_text, fmt, fmt_dt, is_junk_id, rank, signed, winrate
+from util import age_text, clean_name, esc, fmt, fmt_dt, is_junk_id, rank, signed, winrate
 from storage import store
 from core import Cmd, _del, bg, close_btn, ensure, err, is_private, kb, me, mention, public_name, say, unschedule
 from pick import PICK_HANDLERS, lookup_arg, resolve_user
@@ -42,7 +42,7 @@ def form_line(pg, uid, n=20):
     return f"📈 Рейтинг: <code>{bars}</code>\n({signed(pg['rating'] - cur)} за последние {len(deltas)} игр)"
 
 
-@r.message(Cmd("профиль", "проф", "стата", "profile", "me"))
+@r.message(Cmd("профиль", "проф", "стата", "profile", "me", args=True))
 async def profile(m: Message, args: list, forced=None):
     private = is_private(m.chat)
     rep = m.reply_to_message
@@ -71,6 +71,7 @@ async def profile(m: Message, args: list, forced=None):
     if uid == u.id and u.id != m.from_user.id:
         await ensure(u, m.chat)
     pg = await store.read(("u", uid))
+    label = label if uid == m.from_user.id else f"{esc(clean_name(pg['name']))}"
     pc = pg if private else await store.read(("gu", m.chat.id, uid))
     sg, sc = pg["stats"], pc["stats"]
     status = " · ⚔️ в игре" if uid in BUSY else ""
@@ -129,7 +130,7 @@ def top_kb(col, owner):
               [close_btn(owner)])
 
 
-@r.message(Cmd("топ", "top", "рейтинг"))
+@r.message(Cmd("топ", "top", "рейтинг", args=True))
 async def top(m: Message, args: list):
     col = "coins" if args and args[0].lower() in ("богачей", "денег", "монет", "деньги", "coins") else "rating"
     chat_id = None if is_private(m.chat) else m.chat.id

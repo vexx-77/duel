@@ -1,3 +1,4 @@
+from evlog import U, evt
 import random
 from datetime import datetime, timedelta
 
@@ -74,6 +75,7 @@ def qp(P, events):
                 it["done"] = True
                 P["coins"] += reward
                 completed.append((text, reward))
+                evt("quest", u=U(P.get("id")), text=text, reward=reward)
     return completed
 
 
