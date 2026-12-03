@@ -39,6 +39,10 @@ def esc(s):
     return html.escape(s or "?")
 
 
+def pct(x):
+    return str(x).replace(".", ",")
+
+
 def fmt(n):
     return f"{n:,}".replace(",", " ")
 

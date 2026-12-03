@@ -8,7 +8,7 @@ from datetime import datetime
 import ctx
 from evlog import C, U, evt
 from config import ADMIN_IDS, ANON, TX_CD, TX_CONFIRM, TX_CONFIRM2, TX_FEE, TX_FREE_DAY, DICE_FAIR, DIV, DUEL_AIM, DUEL_CHANCE, DUEL_FIRST_SHOT, DUEL_MAX_AIM, GAMES, INPUT_TTL, LOSS_CD, MSK, NOT_YOURS, PAGE_SIZE, RR_CHAMBERS, RR_SPINS, STREAK_BONUS_CAP, TURN_TIMEOUT
-from util import dur, fmt, fmt_dt, signed
+from util import dur, fmt, pct, fmt_dt, signed
 from storage import store
 from core import Cmd, close_btn, err, is_private, kb, public_name, say
 from ctx import bot, r
@@ -302,7 +302,7 @@ HELP = {
 <code>скинуть @ник 500</code> · <code>отправить бобр 1к</code>
 Можно ссылкой <code>t.me/ник</code> или просто ником без @.</blockquote>
 📖 <b>Правила</b>
-<blockquote>До {TX_FREE_DAY} 💰 в сутки без комиссии, дальше — {str(TX_FEE).replace(".", ",")}% сверх лимита.
+<blockquote>До {TX_FREE_DAY} 💰 в сутки без комиссии, дальше — {pct(TX_FEE)}% сверх лимита.
 Лимит копится за день: два перевода по {TX_FREE_DAY} — второй уже с комиссией.
 Одному игроку — не чаще раза в {dur(TX_CD)}.
 Свыше {TX_CONFIRM} 💰 нужно подтверждение, свыше {fmt(TX_CONFIRM2)} 💰 — двойное.
@@ -313,7 +313,7 @@ HELP = {
 🛠 <code>работа</code> — 30–200 💰 раз в 3 часа. Чем дольше ждёшь, тем больше: 6 ч — ×2,3, 9 ч — ×3,5, 12 ч — ×5
 📋 <code>задания</code> — ежедневные, недельные и месячные, награда сразу</blockquote>
 📖 <b>Правила</b>
-<blockquote>Пули (валюта) общие для всех чатов. Рейтинг свой в каждом чате, плюс общий 🌍.
+<blockquote>Пули (валюта) общие для всех чатов. Рейтинг свой в каждом чате, общий виден в личке.
 Победитель забирает банк и ⭐, проигравший теряет меньше.
 Каждые 3 победы подряд — бонус до {STREAK_BONUS_CAP} 💰.
 Нет хода за <b>{dur(TURN_TIMEOUT)}</b> — поражение. После поражения <b>{LOSS_CD} сек</b> нельзя предлагать игры.

@@ -9,7 +9,7 @@ from datetime import datetime
 import ctx
 import events
 from config import PAGE_SIZE, PERSONAL_XH_MAX, DAILY_CD, DIV, INFO_TTL, JOBS, MSK, NOT_YOURS, TX_CD, TX_CONFIRM, TX_CONFIRM2, TX_FEE, TX_FREE_DAY, TX_TTL, WORK_CD
-from util import clean_name, esc, hat_tag, dur, fmt, is_junk_id, left, work_mult
+from util import clean_name, esc, hat_tag, pct, dur, fmt, is_junk_id, left, work_mult
 from storage import store
 from core import Cmd, close_btn, ensure, err, is_private, kb, me, mention, parse_amount, say, schedule, unschedule
 from quests import qp
@@ -74,7 +74,7 @@ def xfer_text(p, S, stage=0):
     box = f"Кому: {mention(p['to'], p['toname'])}\nПолучит: <b>{fmt(get)}</b> 💰"
     if fee:
         who = "получателя" if p["recv"] else "тебя"
-        box += f"\nКомиссия {str(TX_FEE).replace(".", ",")}% сверх {fmt(TX_FREE_DAY)} в сутки: <b>{fmt(fee)}</b> (с {who})"
+        box += f"\nКомиссия {pct(TX_FEE)}% сверх {fmt(TX_FREE_DAY)} в сутки: <b>{fmt(fee)}</b> (с {who})"
     box += f"\nС тебя спишется: <b>{fmt(pay)}</b> 💰"
     lines = [f"💸 <b>ПЕРЕВОД</b>\n{DIV}", f"<blockquote>{box}</blockquote>"]
     if stage:

@@ -118,7 +118,7 @@ async def rp_use(m: Message, rp: tuple):
 
 
 def first(e):
-    return f"<code>{e['c'][0]}</code>"
+    return e["c"][0]
 
 
 @r.message(Cmd("рп", "рп команды", "рп список", "rp", "рпшки"))
@@ -127,7 +127,7 @@ async def rp_list(m: Message, args: list):
     g = await store.read(("g", m.chat.id)) if not is_private(m.chat) else None
     q = lambda body: f"<blockquote expandable>{body}</blockquote>"
     paid = [f"{'✅' if k in row['rp'] else '🔒'} {first(e)} — {fmt(eff(e['p']))} 💰" for k, e in DB["paid"].items()]
-    mine = ["\n<b>Свои, от игроков:</b>\n" + ", ".join(f"<code>{k}</code>" for k in list(DB["custom"])[:60])] if DB["custom"] else []
+    mine = ["\n<b>Свои, от игроков:</b>\n" + ", ".join(list(DB["custom"])[:60])] if DB["custom"] else []
     adult = ", ".join(first(e) for e in DB["adult"].values()) if g and g["rp18"] else \
         "<i>В этом чате 18+ выключено — включает админ бота в настройках группы.</i>"
     text = (f"🎭 <b>РП-КОМАНДЫ</b>\n{DIV}\n"
@@ -137,6 +137,8 @@ async def rp_list(m: Message, args: list):
             f"\n🔞 <b>18+</b>\n" + q(adult) +
             f"\n<i>Своя команда: <code>создать рп слово | &lt;my-name&gt; сделал что-то с &lt;target-name&gt; 🙂</code> — "
             f"{fmt(eff(CUSTOM_PRICE))} 💰, после проверки админом.</i>")
+    if len(text) > 4000:
+        text = text[:3990].rsplit(",", 1)[0] + "…</blockquote>"
     await say(m, text, ttl=0, markup=kb([close_btn(m.from_user.id)]))
 
 

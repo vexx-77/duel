@@ -115,6 +115,24 @@ def pretty(kind, f):
         return f"Юзер {u} выполнил задание «{f['text']}»: +{_n(f['reward'])} монет"
     if kind == "setting":
         return f"Юзер {u} изменил настройку «{f['what']}» на «{f['value']}»"
+    if kind == "rp":
+        return f"Юзер {u}{c} применил РП-команду «{f['cmd']}» к {_who(f['to'])}"
+    if kind == "rp_create":
+        return f"Юзер {u}{c} предложил свою РП-команду «{f['name']}»: {f['text']}"
+    if kind == "rp_mod":
+        return f"Админ {u} {f['action'].lower()} РП-команду «{f['name']}»"
+    if kind == "event":
+        return f"Событие дня ({'награды ×2,5' if f['kind'] == 'mult' else 'скидка 10%'}) объявлено в чатах: {f['chats']}"
+    if kind == "season":
+        return f"Вайб: {f['old']} → {f['new']}, рейтинг и пули сброшены до 100"
+    if kind == "tourney_open":
+        return f"Открыта запись на турнир{c}"
+    if kind == "tourney_end":
+        return f"Турнир завершён: 1 место {f['first']} (+{_n(f['p1'])}), 2 место {f['second']} (+{_n(f['p2'])}), игроков {f['players']}"
+    if kind == "duelday":
+        return f"Дуэль дня{c}: {f['a']} против {f['b']}"
+    if kind == "duelday_win":
+        return f"Победитель дуэли дня {f['w']}: +{_n(f['amt'])} монет"
     if kind == "unpicked":
         return f"Юзер {u}{c}: {f['text']}"
     return f"{kind}: " + json.dumps({k: v for k, v in f.items()}, ensure_ascii=False)
