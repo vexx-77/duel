@@ -17,6 +17,8 @@ from menus import AWAIT, hist_items, hist_kb, hist_text, parse_date
 from ctx import bot, r
 import evlog
 import quests  # noqa: F401
+import hats  # noqa: F401
+import season
 import games  # noqa: F401
 import social  # noqa: F401
 import money  # noqa: F401
@@ -125,6 +127,7 @@ async def main():
             await bot.set_my_default_administrator_rights(ChatAdministratorRights(**flags))
         await bot.delete_webhook(drop_pending_updates=True)
         bg(watcher())
+        bg(season.loop())
         print("Бот запущен. Ctrl+C — остановить.")
         await dp.start_polling(real, allowed_updates=dp.resolve_used_update_types())
     finally:

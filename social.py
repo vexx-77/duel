@@ -1,9 +1,11 @@
+import asyncio
+import os
 from aiogram import F
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import CallbackQuery, InlineKeyboardButton as Btn, Message
 from contextlib import suppress
-from config import DIV, NOT_YOURS, STAT_COLS, TOP_SIZE
-from util import age_text, clean_name, esc, fmt, fmt_dt, is_junk_id, rank, signed, winrate
+from config import DATA_DIR, DIV, NOT_YOURS, STAT_COLS, TOP_SIZE
+from util import hat_tag, age_text, clean_name, esc, fmt, fmt_dt, is_junk_id, rank, signed, winrate
 from storage import store
 from core import Cmd, _del, bg, close_btn, ensure, err, is_private, kb, me, mention, public_name, say, unschedule
 from pick import PICK_HANDLERS, lookup_arg, resolve_user
@@ -84,7 +86,7 @@ async def profile(m: Message, args: list, forced=None):
                                         ("🎲 Кубик", STAT_COLS["dice"]))]
     stat_block.append(pair_line("📊 Ставки", f"+{fmt(sc['won'])} / −{fmt(sc['lost'])}",
                                 f"+{fmt(sg['won'])} / −{fmt(sg['lost'])}", private))
-    lines = [f"{'🎩' if pg['hat'] else '👤'} <b>{label}</b>{status}", f"<b>{rank(pc['rating'])}</b>", DIV,
+    lines = [f"👤 {hat_tag(pg)}<b>{label}</b>{status}", f"<b>{rank(pc['rating'])}</b>", DIV,
              "<blockquote>" + "\n".join(main_block) + "</blockquote>",
              "<blockquote>" + "\n".join(stat_block) + "</blockquote>",
              f"📅 В боте с <b>{fmt_dt(pg['created'])}</b> МСК ({age_text(pg['created'])})"]
@@ -96,19 +98,33 @@ async def profile(m: Message, args: list, forced=None):
     await say(m, "\n".join(lines), markup=kb([close_btn(m.from_user.id)]))
 
 
-async def top_text(chat_id, col, uid):
-    if chat_id is None:
-        rows = [(i, d[col]) for i, d in store.gidx.items()
-                if (d["games"] if col == "rating" else d["games"] or d["eco"])]
+def user_chats_sync(uid):
+    out = []
+    for dn in os.listdir(DATA_DIR):
+        if dn.startswith("group_") and dn[6:].lstrip("-").isdigit() and \
+                os.path.exists(os.path.join(DATA_DIR, dn, f"user_{uid}.json")):
+            out.append(int(dn[6:]))
+    return out
+
+
+async def user_chats(uid):
+    res = []
+    for gid in await asyncio.to_thread(user_chats_sync, uid):
+        g = await store.read(("g", gid))
+        if not g["gone"]:
+            res.append((gid, g["title"] or f"Чат {gid}"))
+    return sorted(res, key=lambda x: x[1].lower())
+
+
+async def top_text(chat_id, col, uid, title=""):
+    gr = await store.group_ratings(chat_id)
+    if col == "rating":
+        rows = [(i, v[0]) for i, v in gr.items() if v[1]]
     else:
-        gr = await store.group_ratings(chat_id)
-        if col == "rating":
-            rows = [(i, v[0]) for i, v in gr.items() if v[1]]
-        else:
-            rows = [(i, store.gidx[i]["coins"]) for i, v in gr.items()
-                    if i in store.gidx and (v[1] or store.gidx[i]["eco"])]
+        rows = [(i, store.gidx[i]["coins"]) for i, v in gr.items()
+                if i in store.gidx and (v[1] or store.gidx[i]["eco"])]
     rows.sort(key=lambda x: (-x[1], x[0]))
-    where = "🌍 ГЛОБАЛЬНЫЙ ТОП" if chat_id is None else "🏆 ТОП ЧАТА"
+    where = "🏆 ТОП ЧАТА" + (f" · {esc(title)}" if title else "")
     what = "по рейтингу ⭐" if col == "rating" else "по монетам 💰"
     med = ["🥇", "🥈", "🥉"]
     body = []
@@ -124,27 +140,56 @@ async def top_text(chat_id, col, uid):
     return f"<b>{where}</b>\n{what}\n{DIV}\n<blockquote>" + "\n".join(body) + f"</blockquote>\n{foot}"
 
 
-def top_kb(col, owner):
-    return kb([Btn(text=("● " if col == "rating" else "") + "⭐ Рейтинг", callback_data=f"top:rating:{owner}"),
-               Btn(text=("● " if col == "coins" else "") + "💰 Монеты", callback_data=f"top:coins:{owner}")],
-              [close_btn(owner)])
+def top_kb(col, owner, cid, many=False):
+    rows = [[Btn(text=("● " if col == "rating" else "") + "⭐ Рейтинг", callback_data=f"top:rating:{owner}:{cid}"),
+             Btn(text=("● " if col == "coins" else "") + "💰 Монеты", callback_data=f"top:coins:{owner}:{cid}")]]
+    if many:
+        rows.append([Btn(text="◀️ К чатам", callback_data=f"top:{col}:{owner}:0")])
+    rows.append([close_btn(owner)])
+    return kb(*rows)
+
+
+async def chat_list(col, owner, chats):
+    rows = [[Btn(text=t[:32], callback_data=f"top:{col}:{owner}:{gid}")] for gid, t in chats]
+    return "🏆 <b>ТОП</b>\nВыбери чат:", kb(*rows, [close_btn(owner)])
+
+
+async def top_view(col, uid, cid, chats):
+    title = next((t for g, t in chats if g == cid), "")
+    return await top_text(cid, col, uid, title), top_kb(col, uid, cid, len(chats) > 1)
 
 
 @r.message(Cmd("топ", "top", "рейтинг", args=True))
 async def top(m: Message, args: list):
     col = "coins" if args and args[0].lower() in ("богачей", "денег", "монет", "деньги", "coins") else "rating"
-    chat_id = None if is_private(m.chat) else m.chat.id
-    await say(m, await top_text(chat_id, col, m.from_user.id), markup=top_kb(col, m.from_user.id))
+    uid = m.from_user.id
+    if not is_private(m.chat):
+        return await say(m, await top_text(m.chat.id, col, uid), markup=top_kb(col, uid, m.chat.id))
+    chats = await user_chats(uid)
+    if not chats:
+        return await say(m, "🏆 Ты пока не играл ни в одном чате — топ появится после первой игры в группе.")
+    if len(chats) == 1:
+        text, mk = await top_view(col, uid, chats[0][0], chats)
+        return await say(m, text, markup=mk)
+    text, mk = await chat_list(col, uid, chats)
+    await say(m, text, markup=mk)
 
 
 @r.callback_query(F.data.startswith("top:"))
 async def top_cb(c: CallbackQuery):
-    _, col, owner = c.data.split(":")
+    _, col, owner, cid = c.data.split(":")
     if c.from_user.id != int(owner):
         return await c.answer(NOT_YOURS, show_alert=True)
-    chat_id = None if is_private(c.message.chat) else c.message.chat.id
+    if is_private(c.message.chat):
+        chats = await user_chats(int(owner))
+        if int(cid) == 0:
+            text, mk = await chat_list(col, owner, chats)
+        else:
+            text, mk = await top_view(col, int(owner), int(cid), chats)
+    else:
+        text, mk = await top_text(c.message.chat.id, col, int(owner)), top_kb(col, owner, c.message.chat.id)
     with suppress(TelegramBadRequest):
-        await c.message.edit_text(await top_text(chat_id, col, c.from_user.id), reply_markup=top_kb(col, owner))
+        await c.message.edit_text(text, reply_markup=mk)
     await c.answer()
 
 

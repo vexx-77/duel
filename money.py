@@ -7,8 +7,8 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton as Btn, Message
 from contextlib import suppress
 from datetime import datetime
 import ctx
-from config import PAGE_SIZE, PERSONAL_XH_MAX, HAT_PRICE, DAILY_CD, DIV, INFO_TTL, JOBS, MSK, NOT_YOURS, TX_CD, TX_CONFIRM, TX_CONFIRM2, TX_FEE, TX_FREE_DAY, TX_TTL, WORK_CD
-from util import clean_name, esc, dur, fmt, is_junk_id, left, work_mult
+from config import PAGE_SIZE, PERSONAL_XH_MAX, DAILY_CD, DIV, INFO_TTL, JOBS, MSK, NOT_YOURS, TX_CD, TX_CONFIRM, TX_CONFIRM2, TX_FEE, TX_FREE_DAY, TX_TTL, WORK_CD
+from util import clean_name, esc, hat_tag, dur, fmt, is_junk_id, left, work_mult
 from storage import store
 from core import Cmd, close_btn, ensure, err, is_private, kb, me, mention, parse_amount, say, schedule, unschedule
 from quests import qp
@@ -276,48 +276,6 @@ async def work(m: Message, args: list):
 PICK_HANDLERS["give"] = give_cmd
 
 
-HAT_TEXTS = {
-    "bought": ["🎩 <b>Шляпа куплена!</b>\nС этой минуты в профиле вместо 👤 красуется 🎩. Носи с достоинством.",
-               "🎩 <b>Сделка состоялась.</b>\nШляпа твоя: теперь она украшает твой профиль вместо 👤."],
-    "have": ["🎩 Шляпа у тебя уже есть — вторая на голову не поместится.",
-             "🎩 Ты уже носишь шляпу. Одной вполне достаточно."],
-    "poor": ["🎩 Шляпа стоит {price} 💰, а у тебя сейчас {n}. Возвращайся, когда накопишь."],
-}
-
-
-@r.message(Cmd("купить шляпу"))
-async def hat_cmd(m: Message, args: list):
-    uid = m.from_user.id
-    if is_junk_id(uid):
-        return
-    state, coins = "bought", 0
-    async with store.tx(("u", uid)) as t:
-        P = t.r(("u", uid))
-        coins = P["coins"]
-        if P["hat"]:
-            state = "have"
-        elif coins < HAT_PRICE:
-            state = "poor"
-        else:
-            p = t.w(("u", uid))
-            p["coins"] -= HAT_PRICE
-            p["hat"] = True
-    evt("hat", u=U(m.from_user), chat=C(m.chat), state=state)
-    text = random.choice(HAT_TEXTS[state]).format(price=HAT_PRICE, n=fmt(coins))
-    try:
-        await bot.send_message(uid, text)
-    except Exception:
-        if state == "bought":
-            async with store.tx(("u", uid)) as t:
-                p = t.w(("u", uid))
-                p["coins"] += HAT_PRICE
-                p["hat"] = False
-        return
-    if not is_private(m.chat):
-        with suppress(Exception):
-            await bot.delete_message(m.chat.id, m.message_id)
-
-
 @r.message(Cmd("баланс", "деньги", "монеты", "кошелёк", "кошелек", "счёт", "счет", "бабки", "bal", "balance", "money", args=True))
 async def balance_cmd(m: Message, args: list, forced=None):
     private = is_private(m.chat)
@@ -344,7 +302,7 @@ async def balance_cmd(m: Message, args: list, forced=None):
                 return
             uid = got[0]
     row = await store.read(("u", uid))
-    name = me(m.from_user) if uid == m.from_user.id else f"<b>{esc(clean_name(row['name']))}</b>"
+    name = hat_tag(row) + (me(m.from_user) if uid == m.from_user.id else f"<b>{esc(clean_name(row['name']))}</b>")
     frozen = f"\n❄️ В ставках: <b>{fmt(row['frozen'])}</b>" if row["frozen"] else ""
     await say(m, f"💰 {name}\nБаланс: <b>{fmt(row['coins'])}</b> 💰{frozen}")
 

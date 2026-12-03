@@ -8,7 +8,7 @@ from contextlib import suppress
 import ctx
 from evlog import C, U, evt
 from config import ANON, DEL_TIME, DIV, ERR_TTL, FLOOD_DELAY, GROUPS, INFO_TTL, KEEP_LAST, STALE_TTL, UNAME_CHECK
-from util import clean_name, esc, is_junk_id
+from util import clean_name, esc, hat_tag, is_junk_id
 from storage import store
 from ctx import bot, r
 
@@ -127,11 +127,11 @@ def me(u):
 def public_name(row):
     if row.get("anon"):
         return f"<i>{ANON}</i>"
-    name = esc(row.get("name"))
+    name = hat_tag(row) + esc(row.get("name"))
     if row.get("hide_link"):
         return name
     url = f"https://t.me/{row['uname']}" if row.get("uname") else f"tg://user?id={row['id']}"
-    return f'<a href="{url}">{name}</a>'
+    return f'{hat_tag(row)}<a href="{url}">{esc(row.get("name"))}</a>'
 
 
 def is_private(chat):
@@ -332,7 +332,13 @@ async def on_my_member(e: ChatMemberUpdated):
     if e.chat.type not in GROUPS:
         return
     evt("chat_member", u=U(e.from_user), chat=C(e.chat), status=e.new_chat_member.status)
-    if e.new_chat_member.status not in ("member", "administrator", "restricted"):
+    inside = e.new_chat_member.status in ("member", "administrator", "restricted")
+    async with store.tx(("g", e.chat.id)) as t:
+        if t.r(("g", e.chat.id))["gone"] == inside:
+            t.w(("g", e.chat.id))["gone"] = not inside
+        if e.chat.title and t.r(("g", e.chat.id))["title"] != e.chat.title:
+            t.w(("g", e.chat.id))["title"] = e.chat.title
+    if not inside:
         LOCK.pop(e.chat.id, None)
         return
     was = LOCK.get(e.chat.id, True)

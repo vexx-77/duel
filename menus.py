@@ -27,14 +27,15 @@ def settings_text(row):
             f"<i>Анонимность заменяет ник на «{ANON}» без ссылки.</i>")
 
 
-def settings_kb(row, owner):
+def settings_kb(row, owner, back=False):
+    sfx = ":b" if back else ""
     return kb([Btn(text=("🔗 Убрать ссылку" if not row["hide_link"] else "🔗 Вернуть ссылку"),
-                   callback_data=f"s:link:{owner}")],
+                   callback_data=f"s:link:{owner}{sfx}")],
               [Btn(text=("🕶 Скрыть ник" if not row["anon"] else "🕶 Показать ник"),
-                   callback_data=f"s:anon:{owner}")],
+                   callback_data=f"s:anon:{owner}{sfx}")],
               [Btn(text=("💸 Комиссия: на получателе" if row["fee_recv"] else "💸 Комиссия: на мне"),
-                   callback_data=f"s:fee:{owner}")],
-              [close_btn(owner)])
+                   callback_data=f"s:fee:{owner}{sfx}")],
+              [Btn(text="◀️ Назад", callback_data=f"h:pm:{owner}")] if back else [close_btn(owner)])
 
 
 async def open_settings(m: Message):
@@ -53,7 +54,8 @@ async def settings_cmd(m: Message, args: list):
 
 @r.callback_query(F.data.startswith("s:"))
 async def settings_cb(c: CallbackQuery):
-    _, what, owner = c.data.split(":")
+    parts = c.data.split(":")
+    what, owner, back = parts[1], parts[2], len(parts) > 3
     uid = c.from_user.id
     if uid != int(owner):
         return await c.answer(NOT_YOURS, show_alert=True)
@@ -70,7 +72,7 @@ async def settings_cb(c: CallbackQuery):
         row = dict(t.r(("u", uid)))
     evt("setting", u=U(c.from_user), what=what, value=str({"link": not row["hide_link"], "anon": row["anon"], "fee": row["fee_recv"]}.get(what)))
     with suppress(TelegramBadRequest):
-        await c.message.edit_text(settings_text(row), reply_markup=settings_kb(row, owner))
+        await c.message.edit_text(settings_text(row), reply_markup=settings_kb(row, owner, back))
     await c.answer("Сохранено" if what in ("link", "anon", "fee") else None)
 
 
@@ -203,7 +205,7 @@ HELP = {
 
 📋 <b>Здесь, в личке</b>
 <blockquote>👤 <code>профиль</code> — статистика по всем чатам
-🌍 <code>топ</code> — глобальный топ
+🏆 <code>топ</code> — топ выбранного чата
 📜 <code>история</code> — твои игры во всех чатах
 📋 <code>задания</code> · 🎁 <code>бонус</code> · 🛠 <code>работа</code>
 💸 <code>передать 500 @ник</code> — перевод монет
@@ -261,7 +263,7 @@ HELP = {
 Каждые 3 победы подряд — бонус до {STREAK_BONUS_CAP} 💰.
 Нет хода за <b>{dur(TURN_TIMEOUT)}</b> — поражение. После поражения <b>{LOSS_CD} сек</b> нельзя предлагать игры.
 Удалили сообщение с игрой — ничья.</blockquote>
-<i>Суммы: 500, 2к, всё. Топ и история в группе — по чату, глобальный топ — в личке.</i>""",
+<i>Суммы: 500, 2к, всё. Топ — по чату (в личке выбираешь чат), история — в группе по чату.</i>""",
 }
 
 
@@ -273,7 +275,7 @@ def help_kb(sec, owner, private):
             [b("eco", "💰 Монеты"), b("tx", "💸 Переводы")],
             [b(home, "🏠 Меню")]]
     if private:
-        rows.append([Btn(text="⚙️ Настройки", callback_data=f"s:open:{owner}")])
+        rows.append([Btn(text="⚙️ Настройки", callback_data=f"s:open:{owner}:b")])
         if ctx.BOT_USERNAME:
             rows.append([Btn(text="➕ Добавить в группу", url=f"https://t.me/{ctx.BOT_USERNAME}?startgroup=true")])
     rows.append([close_btn(owner)])

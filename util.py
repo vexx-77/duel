@@ -70,6 +70,25 @@ def winrate(w, l):
     return f"{round(w / (w + l) * 100)}%" if w + l else "—"
 
 
+MONTHS = ["январь", "февраль", "март", "апрель", "май", "июнь", "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь"]
+
+
+def season_now():
+    return datetime.now(MSK).strftime("%Y%m")
+
+
+def season_name(s):
+    return f"{MONTHS[int(s[4:]) - 1]} {s[:4]}"
+
+
+def hat_tag(row):
+    s = row.get("hat") or ""
+    m = row.get("medal")
+    if m and m.get("s") == season_now() and row.get("slot") == m["s"]:
+        s += m["e"]
+    return f"<b>[{s}]</b> " if s else ""
+
+
 def rank(rating):
     return next(t for lim, t in RANKS if rating >= lim)
 
@@ -114,12 +133,12 @@ def default(kind, ids):
     if kind == "u":
         return {"v": 2, "id": ids[0], "name": "?", "uname": "", "unames": [], "coins": START_COINS,
                 "rating": START_RATING, "streak": 0, "best_streak": 0, "last_daily": 0.0, "last_work": 0.0,
-                "hide_link": False, "anon": False, "frozen": 0, "fee_recv": False, "hat": False, "q": {}, "x_day": "", "x_sum": 0, "x_to": {}, "xh": [], "stats": new_stats(), "history": [],
+                "hide_link": False, "anon": False, "frozen": 0, "fee_recv": False, "hat": "", "hats": [], "medal": None, "slot": "", "dstreak": {}, "rp": [], "ach": [], "q": {}, "x_day": "", "x_sum": 0, "x_to": {}, "xh": [], "stats": new_stats(), "history": [],
                 "created": now}
     if kind == "gu":
         return {"v": 2, "gid": ids[0], "id": ids[1], "rating": START_RATING, "stats": new_stats(),
                 "created": now}
-    return {"v": 2, "id": ids[0], "title": "", "history": [], "xh": [], "created": now}
+    return {"v": 2, "id": ids[0], "title": "", "history": [], "xh": [], "gone": False, "rp18": False, "pin": True, "ev": True, "last_ev": "", "created": now}
 
 
 def games_of(stats):
@@ -139,6 +158,8 @@ def normalize(kind, data, ids):
     if not isinstance(data, dict):
         raise ValueError("not a dict")
     base = default(kind, ids)
+    if kind == "u" and data.get("hat") is True:
+        data = {**data, "hat": "🎩", "hats": [*(data.get("hats") or []), "🎩"]}
     for k, dv in base.items():
         if k not in data:
             continue
@@ -164,6 +185,12 @@ def normalize(kind, data, ids):
         elif k == "x_to":
             if isinstance(v, dict):
                 base[k] = {str(a): float(b) for a, b in v.items() if isinstance(b, (int, float))}
+        elif k in ("hats", "rp", "ach"):
+            if isinstance(v, list):
+                base[k] = [str(x) for x in v if x]
+        elif k in ("medal", "dstreak"):
+            if isinstance(v, dict):
+                base[k] = v
         elif k == "unames":
             if isinstance(v, list):
                 base[k] = [str(x) for x in v if x]

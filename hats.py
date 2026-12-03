@@ -1,0 +1,132 @@
+import random
+from aiogram import F
+from aiogram.exceptions import TelegramBadRequest
+from aiogram.types import CallbackQuery, InlineKeyboardButton as Btn, Message
+from contextlib import suppress
+import ctx
+from config import DIV, SLOT_PRICE
+from events import discount
+from util import clean_name, fmt, hat_tag, is_junk_id, season_name, season_now
+from storage import store
+from core import Cmd, close_btn, ensure, is_private, kb
+from pick import lookup_arg
+from evlog import U, evt
+from ctx import bot, r
+
+HATS = [("🧢", 150), ("👒", 250), ("🎩", 300), ("🎓", 500), ("🤠", 800), ("🪖", 1200),
+        ("🔥", 2000), ("💀", 3500), ("⭐", 5000), ("💎", 8000), ("👑", 12000)]
+SPECIAL = ["🐉"]
+PRICE = dict(HATS)
+
+
+def find(e):
+    e = (e or "").replace("️", "")
+    for x in [h for h, _ in HATS] + SPECIAL:
+        if x.replace("️", "") == e:
+            return x
+    return None
+
+
+def owned(row):
+    return set(row["hats"])
+
+
+def head(row):
+    worn = hat_tag(row) or "нет"
+    return f"🎩 <b>ШЛЯПЫ</b>\n{DIV}\nСейчас: {worn} · 💰 <b>{fmt(row['coins'])}</b>"
+
+
+def menu_text(row):
+    return head(row) + "\n<i>Выбери шляпу, чтобы посмотреть, как она будет смотреться в профиле.</i>"
+
+
+def menu_kb(row):
+    have = owned(row)
+    items = [h for h, _ in HATS] + [s for s in SPECIAL if s in have]
+    btns = []
+    for e in items:
+        mark = "🔘 " if row["hat"] == e else ("✅ " if e in have else "")
+        price = "" if e in have or e not in PRICE else f" {fmt(discount(PRICE[e]))}"
+        btns.append(Btn(text=f"{mark}{e}{price}", callback_data=f"ht:v:{e}"))
+    rows = [btns[i:i + 3] for i in range(0, len(btns), 3)]
+    m = row.get("medal")
+    if m and m["s"] == season_now() and row["slot"] != m["s"]:
+        rows.append([Btn(text=f"{m['e']} Слот медали на сезон — {fmt(discount(SLOT_PRICE))} 💰", callback_data="ht:s:0")])
+    if row["hat"]:
+        rows.append([Btn(text="🚫 Снять шляпу", callback_data="ht:w:-")])
+    rows.append([close_btn(row["id"])])
+    return kb(*rows)
+
+
+def view_text(row, e):
+    prev = f"👤 {hat_tag({**row, 'hat': e})}{clean_name(row['name'])}"
+    price = "" if e in owned(row) or e not in PRICE else f"\nЦена: <b>{fmt(discount(PRICE[e]))}</b> 💰"
+    own = "\n✅ <b>Уже куплена</b>" if e in owned(row) else ""
+    note = "\n<i>Награда за стрик 365 дней.</i>" if e in SPECIAL else ""
+    return f"{head(row)}\n{DIV}\nПредпросмотр:\n<blockquote>{prev}</blockquote>{price}{own}{note}"
+
+
+def view_kb(row, e):
+    if e in owned(row):
+        a = Btn(text="🚫 Снять" if row["hat"] == e else "🎩 Надеть", callback_data=f"ht:w:{'-' if row['hat'] == e else e}")
+    else:
+        a = Btn(text=f"Купить за {fmt(discount(PRICE[e]))} 💰", callback_data=f"ht:b:{e}")
+    return kb([a], [Btn(text="◀️ Назад", callback_data="ht:m:0")], [close_btn(row["id"])])
+
+
+@r.message(Cmd("купить шляпу", "шляпа", "шляпы", args=True))
+async def hat_cmd(m: Message, args: list):
+    uid = m.from_user.id
+    if is_junk_id(uid):
+        return
+    row = await store.read(("u", uid))
+    e = find(args[0]) if args else None
+    text, mk = (view_text(row, e), view_kb(row, e)) if e else (menu_text(row), menu_kb(row))
+    try:
+        await bot.send_message(uid, text, reply_markup=mk)
+    except Exception:
+        return
+    if not is_private(m.chat):
+        with suppress(Exception):
+            await bot.delete_message(m.chat.id, m.message_id)
+
+
+@r.callback_query(F.data.startswith("ht:"))
+async def hat_cb(c: CallbackQuery):
+    _, act, arg = c.data.split(":", 2)
+    uid = c.from_user.id
+    note = None
+    async with store.tx(("u", uid)) as t:
+        P = t.r(("u", uid))
+        if act == "b" and arg in PRICE and arg not in P["hats"]:
+            price = discount(PRICE[arg])
+            if P["coins"] < price:
+                note = f"Нужно {fmt(price)} 💰"
+            else:
+                p = t.w(("u", uid))
+                p["coins"] -= price
+                p["hats"].append(arg)
+                p["hat"] = arg
+                note = "Куплено и надето!"
+                evt("hat", u=U(c.from_user), state=f"куплена {arg} за {price}")
+        elif act == "w" and (arg == "-" or arg in P["hats"]):
+            t.w(("u", uid))["hat"] = "" if arg == "-" else arg
+            note = "Готово"
+        elif act == "s":
+            m = P["medal"]
+            price = discount(SLOT_PRICE)
+            if not m or m["s"] != season_now() or P["slot"] == m["s"]:
+                note = "Слот не нужен"
+            elif P["coins"] < price:
+                note = f"Нужно {fmt(price)} 💰"
+            else:
+                p = t.w(("u", uid))
+                p["coins"] -= price
+                p["slot"] = m["s"]
+                note = "Медаль надета до конца сезона"
+        row = dict(t.r(("u", uid)))
+    e = arg if arg in PRICE or arg in SPECIAL else None
+    text, mk = (view_text(row, e), view_kb(row, e)) if e and act in ("v", "b", "w") and arg != "-" else (menu_text(row), menu_kb(row))
+    with suppress(TelegramBadRequest):
+        await c.message.edit_text(text, reply_markup=mk)
+    await c.answer(note, show_alert=bool(note and note.startswith("Нужно")))

@@ -15,6 +15,7 @@ for _d in (DATA_DIR, USERS_DIR, GROUPS_DIR):
 load_dotenv(os.path.join(BASE_DIR, ".env"))
 
 TOKEN = (os.getenv("token") or "").strip()
+ADMIN_IDS = {int(x) for x in (os.getenv("admin_id") or "").replace(";", ",").split(",") if x.strip().lstrip("-").isdigit()}
 
 
 def _del_time():
@@ -44,7 +45,7 @@ DICE_ANIM = 4
 DAILY_CD = 24 * 3600
 WORK_CD = 10800
 FLEE_CONFIRM = 5
-HAT_PRICE = 100
+SLOT_PRICE = 300
 PICK_TTL = 60
 PICK_MAX = 8
 TX_FREE_DAY = 500
@@ -89,8 +90,8 @@ DIV = "━━━━━ ✦ ━━━━━"
 ANON = "Анонимный стрелок."
 GROUPS = ("group", "supergroup")
 
-RANKS = [(1350, "👑 Легенда"), (750, "💎 Мастер"), (400, "🔥 Ветеран"),
-         (200, "🎯 Стрелок"), (0, "🌱 Новичок")]
+RANKS = [(1600, "👑 Легенда"), (1200, "🏆 Чемпион"), (850, "💎 Мастер"), (550, "🔥 Ветеран"),
+         (350, "🎖 Снайпер"), (195, "🎯 Стрелок"), (0, "🌱 Новичок")]
 
 JOBS = [
     ("разгрузка фуры с арбузами", 60, 130), ("ремонт роутера для соседа", 50, 120),
