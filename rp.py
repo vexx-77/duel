@@ -1,5 +1,6 @@
 import json
 import os
+import random
 import re
 import secrets
 import time
@@ -82,14 +83,30 @@ def render(tpl, a, b, note=""):
     return tpl.replace("{a}", a).replace("{b}", b)
 
 
+ASK = ["Спросив", "Поинтересовавшись", "Уточнив", "Прищурившись и спросив", "Хитро спросив"]
+SHOUT = ["Крикнув", "Рявкнув", "Выпалив", "Гаркнув", "Воскликнув"]
+SAY = ["Сказав", "Произнеся", "Прошептав", "Бросив", "Заметив", "Добавив", "Буркнув", "Ухмыльнувшись и сказав",
+       "Тихо произнеся", "Проронив"]
+
+
+def speech(phrase):
+    p = phrase.strip()
+    tail = p.rstrip(")(").rstrip()
+    pool = ASK if tail.endswith("?") else SHOUT if tail.endswith("!") else SAY
+    return f"\n{random.choice(pool)} «{esc(p)}»"
+
+
 class RpHit(Filter):
     async def __call__(self, m: Message):
-        if not (m.text and m.reply_to_message) or "\n" in m.text:
+        if not (m.text and m.reply_to_message):
             return False
-        hit, note = parse(m.text)
-        if not hit or len(note) > 30 or len(note.split()) > 3 or BAD.search(note):
+        first_line, _, rest = m.text.partition("\n")
+        phrase = " ".join(rest.split())
+        hit, note = parse(first_line)
+        if not hit or len(note) > 30 or len(note.split()) > 3 or BAD.search(note) \
+                or len(phrase) > 128 or BAD.search(phrase):
             return False
-        return {"rp": hit, "note": note}
+        return {"rp": hit, "note": note, "say": phrase}
 
 
 def eff(price):
@@ -97,7 +114,7 @@ def eff(price):
 
 
 @r.message(RpHit())
-async def rp_use(m: Message, rp: tuple, note: str = ""):
+async def rp_use(m: Message, rp: tuple, note: str = "", say: str = ""):
     cat, key = rp
     e = DB[cat][key]
     rep = m.reply_to_message
@@ -125,7 +142,7 @@ async def rp_use(m: Message, rp: tuple, note: str = ""):
     ra, rb = await store.read(("u", uid)), await store.read(("u", tid))
     a = hat_tag(ra) + mention(uid, clean_name(m.from_user.full_name))
     b = hat_tag(rb) + mention(tid, clean_name(rep.from_user.full_name))
-    text = render(e["t"], a, b, note)
+    text = render(e["t"], a, b, note) + (speech(say) if say else "")
     extra, done = "", []
     async with store.tx(("u", uid)) as t:
         P = t.w(("u", uid))
