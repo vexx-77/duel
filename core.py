@@ -6,7 +6,7 @@ from aiogram.filters import Filter
 from aiogram.types import (CallbackQuery, ChatMemberUpdated, InlineKeyboardButton as Btn, InlineKeyboardMarkup, Message)
 from contextlib import suppress
 import ctx
-from config import ANON, DEL_TIME, DIV, ERR_TTL, FLOOD_DELAY, GROUPS, INFO_TTL, KEEP_LAST, UNAME_CHECK
+from config import ANON, DEL_TIME, DIV, ERR_TTL, FLOOD_DELAY, GROUPS, INFO_TTL, KEEP_LAST, STALE_TTL, UNAME_CHECK
 from util import clean_name, esc, is_junk_id
 from storage import store
 from ctx import bot, r
@@ -40,6 +40,8 @@ def forget(chat, mid, cancel=True):
         lst.remove(mid)
     if m and cancel and m["task"]:
         m["task"].cancel()
+    if m and m.get("stale"):
+        m["stale"].cancel()
     return m
 
 
@@ -49,6 +51,22 @@ async def _timed_del(chat, mid, delay):
     for x in [mid, *(m["extras"] if m else [])]:
         with suppress(Exception):
             await bot.delete_message(chat, x)
+
+
+async def _stale(chat, mid):
+    await asyncio.sleep(max(STALE_TTL, DEL_TIME))
+    m = META.get((chat, mid))
+    if m and m["delay"] and m["task"] is None:
+        m["task"] = bg(_timed_del(chat, mid, 0))
+
+
+def restart_stale(chat, mid):
+    m = META.get((chat, mid))
+    if not m:
+        return
+    if m.get("stale"):
+        m["stale"].cancel()
+    m["stale"] = bg(_stale(chat, mid)) if m["delay"] else None
 
 
 def rebalance(chat):
@@ -61,7 +79,7 @@ def rebalance(chat):
 def track(chat, mid):
     if not DEL_TIME or not mid or chat > 0 or (chat, mid) in META:
         return
-    META[(chat, mid)] = {"delay": None, "extras": [], "task": None}
+    META[(chat, mid)] = {"delay": None, "extras": [], "task": None, "stale": None}
     TRACK.setdefault(chat, []).append(mid)
     rebalance(chat)
 
@@ -83,6 +101,7 @@ def schedule(chat, mid, delay, extras=None):
     if extras is not None:
         m["extras"] = list(extras)
     rebalance(chat)
+    restart_stale(chat, mid)
 
 
 def bump(chat, mid):
@@ -90,6 +109,8 @@ def bump(chat, mid):
     if m and m["task"] and m["delay"]:
         m["task"].cancel()
         m["task"] = bg(_timed_del(chat, mid, m["delay"]))
+    elif m and m["delay"]:
+        restart_stale(chat, mid)
 
 
 def mention(uid, name):
