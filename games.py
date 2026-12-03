@@ -84,7 +84,7 @@ GAMES_LIVE: dict[int, Game] = {}
 BUSY: dict[int, int] = {}
 LAST_LOSS: dict[int, float] = {}
 SNUBS: dict[int, dict[int, float]] = {}
-LAST_PROP: dict[int, float] = {}
+PROPS: dict[int, list] = {}
 
 
 def snub_note(target, proposer):
@@ -99,12 +99,19 @@ def snub_count(uid):
     return len(d)
 
 
+def props_count(uid):
+    now = time.time()
+    lst = [t for t in PROPS.get(uid, []) if now - t <= SNUB_WINDOW]
+    PROPS[uid] = lst
+    return len(lst)
+
+
 def snub_wait(uid):
-    n = snub_count(uid)
-    if n < SNUB_MIN:
-        return 0, 0, n
-    pen = min(SNUB_MAX, SNUB_STEP * (n - SNUB_MIN + 1))
-    return pen - (time.time() - LAST_PROP.get(uid, 0)), pen, n
+    n, p = snub_count(uid), props_count(uid)
+    if n < SNUB_MIN or p < SNUB_MIN:
+        return 0, 0, n, p
+    pen = min(SNUB_MAX, SNUB_STEP * (min(n, p) - SNUB_MIN + 1))
+    return pen - (time.time() - PROPS[uid][-1]), pen, n, p
 SEQ = itertools.count(1)
 
 
@@ -762,12 +769,13 @@ async def challenge(m: Message, args: list, kind: str, forced=None):
     if u.id not in BUSY and (w := loss_wait(u.id)) > 0:
         return await err(m, f"после поражения короткая пауза — ещё {int(w) + 1} сек.")
     if u.id not in BUSY:
-        w, pen, n = snub_wait(u.id)
+        w, pen, n, p = snub_wait(u.id)
         if w > 0:
             return await err(m, f"между твоими вызовами пауза {pen} сек: за последние {SNUB_WINDOW // 3600} ч "
-                                f"заявки от {n} разных игроков отклонены или остались без ответа. "
-                                f"Ещё {int(w) + 1} сек. Пауза проходит сама или после принятия вызова.")
-        LAST_PROP[u.id] = time.time()
+                                f"ты предложил(а) игр — {p}, а заявки от {n} разных игроков отклонены или "
+                                f"остались без ответа. Ещё {int(w) + 1} сек. "
+                                f"Пауза проходит сама или после принятия вызова.")
+        PROPS.setdefault(u.id, []).append(time.time())
     tid = tname = None
     rep = m.reply_to_message
     if rep and rep.from_user and not rep.from_user.is_bot and not rep.forum_topic_created:
