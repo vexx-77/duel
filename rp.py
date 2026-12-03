@@ -62,11 +62,34 @@ def reload():
 reload()
 
 
+def parse(text):
+    parts = text.split()
+    low = [p.lower() for p in parts]
+    for n in range(min(4, len(parts)), 0, -1):
+        hit = INDEX.get(" ".join(low[:n]))
+        if hit:
+            return hit, " ".join(parts[n:])
+    return None, ""
+
+
+def render(tpl, a, b, note=""):
+    if note:
+        tokens = tpl.split(" ")
+        i = len(tokens)
+        while i > 0 and not re.search(r"[A-Za-zА-Яа-яЁё0-9{}]", tokens[i - 1]):
+            i -= 1
+        tpl = " ".join(tokens[:i] + [esc(note)] + tokens[i:])
+    return tpl.replace("{a}", a).replace("{b}", b)
+
+
 class RpHit(Filter):
     async def __call__(self, m: Message):
-        if m.text and m.reply_to_message and (hit := INDEX.get(" ".join(m.text.lower().split()))):
-            return {"rp": hit}
-        return False
+        if not (m.text and m.reply_to_message) or "\n" in m.text:
+            return False
+        hit, note = parse(m.text)
+        if not hit or len(note) > 30 or len(note.split()) > 3 or BAD.search(note):
+            return False
+        return {"rp": hit, "note": note}
 
 
 def eff(price):
@@ -74,7 +97,7 @@ def eff(price):
 
 
 @r.message(RpHit())
-async def rp_use(m: Message, rp: tuple):
+async def rp_use(m: Message, rp: tuple, note: str = ""):
     cat, key = rp
     e = DB[cat][key]
     rep = m.reply_to_message
@@ -102,7 +125,7 @@ async def rp_use(m: Message, rp: tuple):
     ra, rb = await store.read(("u", uid)), await store.read(("u", tid))
     a = hat_tag(ra) + mention(uid, clean_name(m.from_user.full_name))
     b = hat_tag(rb) + mention(tid, clean_name(rep.from_user.full_name))
-    text = e["t"].replace("{a}", a).replace("{b}", b)
+    text = render(e["t"], a, b, note)
     extra, done = "", []
     async with store.tx(("u", uid)) as t:
         P = t.w(("u", uid))
@@ -130,16 +153,20 @@ async def rp_list(m: Message, args: list):
     mine = ["\n<b>Свои, от игроков:</b>\n" + ", ".join(list(DB["custom"])[:60])] if DB["custom"] else []
     adult = ", ".join(first(e) for e in DB["adult"].values()) if g and g["rp18"] else \
         "<i>В этом чате 18+ выключено — включает админ бота в настройках группы.</i>"
-    text = (f"🎭 <b>РП-КОМАНДЫ</b>\n{DIV}\n"
-            "Ответь на сообщение игрока и напиши команду — бот ответит на него.\n\n"
+    head = (f"🎭 <b>РП-КОМАНДЫ</b>\n{DIV}\n"
+            "Ответь на сообщение игрока и напиши команду — бот ответит на него. "
+            "Можно дописать пару слов: <code>выебать жестко</code>.\n\n"
             f"🙂 <b>Обычные</b> · {len(DB['neutral'])}\n" + q(", ".join(first(e) for e in DB["neutral"].values())) +
-            f"\n💎 <b>Платные и свои</b>\n" + q("\n".join(paid) + "\n<i>Купить: <code>купить рп имя</code></i>" + "".join(mine)) +
-            f"\n🔞 <b>18+</b>\n" + q(adult) +
-            f"\n<i>Своя команда: <code>создать рп слово | &lt;my-name&gt; сделал что-то с &lt;target-name&gt; 🙂</code> — "
+            f"\n💎 <b>Платные и свои</b>\n" + q("\n".join(paid) + "\n<i>Купить: <code>купить рп имя</code></i>" + "".join(mine)))
+    foot = (f"\n<i>Своя команда: <code>создать рп слово | &lt;my-name&gt; сделал что-то с &lt;target-name&gt; 🙂</code> — "
             f"{fmt(eff(CUSTOM_PRICE))} 💰, после проверки админом.</i>")
-    if len(text) > 4000:
-        text = text[:3990].rsplit(",", 1)[0] + "…</blockquote>"
-    await say(m, text, ttl=0, markup=kb([close_btn(m.from_user.id)]))
+    adult_head = f"🔞 <b>18+</b> · {len(DB['adult'])}\n" if g and g["rp18"] else "🔞 <b>18+</b>\n"
+    adult_q = adult_head + q(adult)
+    mk = kb([close_btn(m.from_user.id)])
+    if len(head + adult_q + foot) <= 3900:
+        return await say(m, head + adult_q + foot, ttl=0, markup=mk)
+    await say(m, head + foot, ttl=0, markup=mk)
+    await say(m, adult_q[:3990], ttl=0, markup=mk)
 
 
 def find_paid(words):
