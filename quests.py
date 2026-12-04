@@ -20,6 +20,16 @@ DAILY = {
     "d_work": ("work", None, 1, 80, "Сходи на работу"),
     "d_bonus": ("bonus", None, 1, 60, "Забери ежедневный бонус"),
     "d_opp": ("opp", None, 2, 150, "Победи 2 разных игроков"),
+    "d_play3": ("play", None, 3, 200, "Сыграй 3 игры"),
+    "d_kinds": ("kinds", None, 3, 250, "Сыграй во всех 3 режимах"),
+    "d_bet": ("bet", None, 1, 120, "Сыграй игру со ставкой"),
+    "d_bigbet": ("bet100", None, 1, 200, "Сыграй со ставкой от 100 💰"),
+    "d_earn": ("earn", None, 150, 180, "Выиграй на ставках 150 💰"),
+    "d_elo": ("elo", None, 20, 150, "Набери 20 рейтинга"),
+    "d_wduel": ("win", "duel", 1, 170, "Выиграй дуэль"),
+    "d_wrr": ("win", "rr", 1, 170, "Выиграй в рулетке"),
+    "d_wdice": ("win", "dice", 1, 170, "Выиграй в кубик"),
+    "d_streak2": ("streak", None, 2, 220, "Победная серия из 2 игр"),
 }
 WEEKLY = {
     "w_play": ("play", None, 12, 500, "Сыграй 12 игр"),
@@ -31,6 +41,14 @@ WEEKLY = {
     "w_earn": ("earn", None, 600, 700, "Выиграй на ставках 600 💰"),
     "w_work": ("work", None, 5, 400, "Сходи на работу 5 раз"),
     "w_opp": ("opp", None, 4, 800, "Победи 4 разных игроков"),
+    "w_bet": ("bet", None, 5, 600, "Сыграй 5 игр со ставкой"),
+    "w_winbet": ("winbet", None, 3, 800, "Выиграй 3 игры со ставкой"),
+    "w_bigbet": ("bet100", None, 3, 800, "Сыграй 3 раза со ставкой от 100 💰"),
+    "w_winkinds": ("winkinds", None, 3, 900, "Выиграй в каждом из 3 режимов"),
+    "w_elo": ("elo", None, 60, 700, "Набери 60 рейтинга"),
+    "w_bonus": ("bonus", None, 5, 400, "Забери бонус 5 раз"),
+    "w_streak5": ("streak", None, 5, 1200, "Победная серия из 5 игр"),
+    "w_earn2": ("earn", None, 1500, 1300, "Выиграй на ставках 1 500 💰"),
 }
 MONTHLY = {
     "m_play": ("play", None, 60, 2500, "Сыграй 60 игр"),
@@ -42,6 +60,13 @@ MONTHLY = {
     "m_duel": ("win", "duel", 15, 3000, "Выиграй 15 дуэлей"),
     "m_rr": ("win", "rr", 10, 3000, "Выиграй 10 раз в рулетке"),
     "m_dice": ("win", "dice", 15, 3000, "Выиграй 15 раз в кубик"),
+    "m_bet": ("bet", None, 25, 3000, "Сыграй 25 игр со ставкой"),
+    "m_winbet": ("winbet", None, 12, 3800, "Выиграй 12 игр со ставкой"),
+    "m_bigbet": ("bet100", None, 10, 3800, "Сыграй 10 раз со ставкой от 100 💰"),
+    "m_winkinds": ("winkinds", None, 3, 2500, "Выиграй в каждом из 3 режимов"),
+    "m_elo": ("elo", None, 200, 3500, "Набери 200 рейтинга"),
+    "m_bonus": ("bonus", None, 20, 1800, "Забери бонус 20 раз"),
+    "m_earn2": ("earn", None, 15000, 6000, "Выиграй на ставках 15 000 💰"),
 }
 POOLS = {"d": DAILY, "w": WEEKLY, "m": MONTHLY}
 PICK = 3
@@ -73,7 +98,12 @@ def qp(P, events):
                 continue
             ev, kind, target, reward, text = df
             for e, k, val in events:
-                if e == "opp" and ev == "opp":
+                if (ev == "kinds" and e == "play") or (ev == "winkinds" and e == "win"):
+                    ids = it.setdefault("s", [])
+                    if k not in ids:
+                        ids.append(k)
+                    it["n"] = len(ids)
+                elif e == "opp" and ev == "opp":
                     ids = it.setdefault("s", [])
                     if k not in ids:
                         ids.append(k)

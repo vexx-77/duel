@@ -455,10 +455,15 @@ async def finish(g: Game, w, l, why):
         for s_ in (Lg["stats"], Lc["stats"]):
             s_[lcol] += 1
             s_["lost"] += g.stake
-        evw = [("play", g.kind, 1), ("win", g.kind, 1), ("streak", None, st), ("opp", l, 1)]
+        evw = [("play", g.kind, 1), ("win", g.kind, 1), ("streak", None, st), ("opp", l, 1), ("elo", None, gain_g)]
+        evl = [("play", g.kind, 1)]
         if g.stake:
-            evw.append(("earn", None, g.stake))
-        quest_done = [(w, *c) for c in qp(Wg, evw)] + [(l, *c) for c in qp(Lg, [("play", g.kind, 1)])]
+            evw += [("earn", None, g.stake), ("bet", None, 1), ("winbet", None, 1)]
+            evl.append(("bet", None, 1))
+            if g.stake >= 100:
+                evw.append(("bet100", None, 1))
+                evl.append(("bet100", None, 1))
+        quest_done = [(w, *c) for c in qp(Wg, evw)] + [(l, *c) for c in qp(Lg, evl)]
         entry = {"id": secrets.token_hex(6), "t": time.time(), "k": g.kind, "c": g.chat, "w": w,
                  "a": g.a, "b": g.b, "s": g.stake,
                  "p": [[w, gain_c, gain_g, g.stake + bonus], [l, -loss_c, -loss_g, -g.stake]]}
