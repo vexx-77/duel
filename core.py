@@ -136,6 +136,26 @@ def public_name(row):
     return f'{hat_tag(row)}<a href="{url}">{esc(row.get("name"))}</a>'
 
 
+def link_name(row, ping=False):
+    """Ник-ссылка на профиль. ping=False — только t.me по юзернейму (не пингует), иначе и tg://user."""
+    name = esc(clean_name(row.get("name") or "?"))
+    if row.get("hide_link"):
+        return name
+    un = row.get("uname") or (row.get("names") or [""])[0]
+    if un:
+        return f'<a href="https://t.me/{un}">{name}</a>'
+    return f'<a href="tg://user?id={row["id"]}">{name}</a>' if ping and row.get("id") else name
+
+
+async def say_np(m: Message, plain, linked, markup=None, ttl=None):
+    """Отправить без ссылок-упоминаний (чтобы не пинговать), затем отредактировать со ссылками."""
+    s = await say(m, plain, markup=markup, ttl=ttl)
+    if linked != plain:
+        with suppress(Exception):
+            await bot.edit_message_text(linked, chat_id=s.chat.id, message_id=s.message_id, reply_markup=markup)
+    return s
+
+
 def is_private(chat):
     return chat.type == "private"
 

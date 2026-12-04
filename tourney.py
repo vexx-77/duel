@@ -15,7 +15,7 @@ import events
 from config import DIV, GLOBAL_DIR, MSK
 from util import esc, fmt
 from storage import store
-from core import kb, mention
+from core import kb, link_name, mention
 from evlog import evt
 from ctx import bot, r
 
@@ -53,9 +53,16 @@ def pot(st):
     return sum(FEE + p["e"] for p in st["players"].values())
 
 
+def plink(uid, fallback):
+    row = {**(store.gidx.get(uid) or {}), "id": uid}
+    row["name"] = row.get("name") or fallback
+    row["hide_link"] = bool((store.cache.get(("u", uid)) or {}).get("hide_link"))
+    return link_name(row, True)  # сообщение регистрации только редактируется — не пингует
+
+
 def reg_text(st):
     pl = st["players"]
-    lines = [f"• {esc(p['n'])}" + (f" (+{fmt(p['e'])} 💰)" if p["e"] else "") for p in pl.values()] or ["<i>пока никого</i>"]
+    lines = [f"• {plink(int(u), p['n'])}" + (f" (+{fmt(p['e'])} 💰)" if p["e"] else "") for u, p in pl.items()] or ["<i>пока никого</i>"]
     return (f"🏆 <b>ТУРНИР ВЫХОДНОГО ДНЯ</b>\n{DIV}\n"
             f"Взнос: <b>{fmt(FEE)} 💰</b> · старт в воскресенье в <b>19:00 МСК</b>\n"
             f"Нужно от {MIN_P} до {MAX_P} игроков · игроков: <b>{len(pl)}</b> · банк: <b>{fmt(pot(st))} 💰</b>\n"

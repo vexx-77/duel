@@ -11,7 +11,7 @@ import events
 from config import PAGE_SIZE, PERSONAL_XH_MAX, DAILY_CD, DIV, INFO_TTL, JOBS, MSK, NOT_YOURS, TX_CD, TX_CONFIRM, TX_CONFIRM2, TX_FEE, TX_FREE_DAY, TX_TTL, WORK_CD
 from util import clean_name, esc, hat_tag, pct, dur, fmt, is_junk_id, left, work_mult
 from storage import store
-from core import Cmd, ban_of, ban_plate, close_btn, ensure, err, is_private, kb, me, mention, parse_amount, say, schedule, unschedule
+from core import Cmd, ban_of, ban_plate, close_btn, link_name, say_np, ensure, err, is_private, kb, me, mention, parse_amount, say, schedule, unschedule
 from quests import qp
 from evlog import C, U, evt
 from pick import PICK_HANDLERS, lookup_arg, is_amount, resolve_user
@@ -306,9 +306,11 @@ async def balance_cmd(m: Message, args: list, forced=None):
                 return
             uid = got[0]
     row = await store.read(("u", uid))
-    name = hat_tag(row) + (me(m.from_user) if uid == m.from_user.id else f"<b>{esc(clean_name(row['name']))}</b>")
     frozen = f"\n❄️ В ставках: <b>{fmt(row['frozen'])}</b>" if row["frozen"] else ""
-    await say(m, f"💰 {name}\nБаланс: <b>{fmt(row['coins'])}</b> 💰{frozen}")
+    tail = f"\nБаланс: <b>{fmt(row['coins'])}</b> 💰{frozen}"
+    if uid == m.from_user.id:
+        return await say(m, f"💰 {hat_tag(row)}{me(m.from_user)}{tail}")
+    await say_np(m, f"💰 {hat_tag(row)}{link_name(row)}{tail}", f"💰 {hat_tag(row)}{link_name(row, True)}{tail}")
 
 
 PICK_HANDLERS["bal"] = balance_cmd

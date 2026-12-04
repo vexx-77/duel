@@ -7,7 +7,7 @@ from contextlib import suppress
 from config import DATA_DIR, DIV, NOT_YOURS, STAT_COLS, TOP_SIZE
 from util import ACH, day_flame, hat_tag, age_text, clean_name, esc, fmt, fmt_dt, is_junk_id, rank, signed, winrate
 from storage import store
-from core import Cmd, _del, ban_of, ban_plate, bg, close_btn, ensure, err, is_private, kb, me, mention, public_name, say, unschedule
+from core import Cmd, _del, ban_of, ban_plate, bg, link_name, say_np, close_btn, ensure, err, is_private, kb, me, mention, public_name, say, unschedule
 from pick import PICK_HANDLERS, lookup_arg, resolve_user
 from games import BUSY
 from ctx import r
@@ -71,7 +71,11 @@ async def profile(m: Message, args: list, forced=None):
     if uid == u.id and u.id != m.from_user.id:
         await ensure(u, m.chat)
     pg = await store.read(("u", uid))
-    label = label if uid == m.from_user.id else f"{esc(clean_name(pg['name']))}"
+    other = uid != m.from_user.id
+    label_p = label
+    if other:
+        label = link_name(pg)
+        label_p = link_name(pg, True)
     pc = pg if private else await store.read(("gu", m.chat.id, uid))
     sg, sc = pg["stats"], pc["stats"]
     status = " · ⚔️ в игре" if uid in BUSY else ""
@@ -100,7 +104,8 @@ async def profile(m: Message, args: list, forced=None):
     rows = [[close_btn(m.from_user.id)]]
     if uid == m.from_user.id:
         rows.insert(0, [Btn(text="🎩 Шляпы", callback_data=f"ht:m:0:{uid}")])
-    await say(m, "\n".join(lines), markup=kb(*rows))
+    text = "\n".join(lines)
+    await say_np(m, text, text.replace(label, label_p, 1) if other else text, markup=kb(*rows))
 
 
 def user_chats_sync(uid):
