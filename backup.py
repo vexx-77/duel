@@ -5,7 +5,7 @@ import zipfile
 from contextlib import suppress
 from datetime import datetime
 from aiogram.types import FSInputFile, Message
-from config import ADMIN_IDS, DATA_DIR, MSK
+from config import ADMIN_IDS, DATA_DIR, LOG_DIR, MSK
 from core import Cmd, is_private
 from evlog import U, evt
 from ctx import bot, r
@@ -17,7 +17,8 @@ def make_zip(dst):
     n = 0
     base = os.path.dirname(os.path.abspath(DATA_DIR))
     with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
-        for root, _, files in os.walk(DATA_DIR):
+        for root, dirs, files in os.walk(DATA_DIR):
+            dirs[:] = [d for d in dirs if os.path.abspath(os.path.join(root, d)) != os.path.abspath(LOG_DIR)]
             for fn in files:
                 if fn.endswith(".tmp"):
                     continue
@@ -52,7 +53,7 @@ async def backup(m: Message, args: list):
                     i += 1
             os.remove(zp)
         for i, p in enumerate(parts, 1):
-            cap = f"🗄 data · файлов: {count} · {size / 1048576:.1f} МБ" + (f" · часть {i}/{len(parts)}" if len(parts) > 1 else "")
+            cap = f"🗄 data · файлов: {count}" + (f" · часть {i}/{len(parts)}" if len(parts) > 1 else "")
             await bot.send_document(m.chat.id, FSInputFile(p), caption=cap)
         if len(parts) > 1:
             await bot.send_message(m.chat.id, "Архив больше лимита Telegram и разрезан на части: склей их "
