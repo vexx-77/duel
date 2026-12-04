@@ -311,8 +311,17 @@ async def balance_cmd(m: Message, args: list, forced=None):
 PICK_HANDLERS["bal"] = balance_cmd
 
 
+LINK = [True]
+
+
 def xh_name(uid):
-    return esc(clean_name((store.gidx.get(uid) or {}).get("name") or "?"))
+    row = store.gidx.get(uid) or {}
+    name = esc(clean_name(row.get("name") or "?"))
+    if not LINK[0] or not row:
+        return name
+    names = row.get("names") or []
+    url = f"https://t.me/{names[0]}" if names else f"tg://user?id={uid}"
+    return f'<a href="{url}">{name}</a>'
 
 
 def xh_line(e, viewer, group):
@@ -326,7 +335,8 @@ def xh_line(e, viewer, group):
     return f"{when} · ⬅️ {xh_name(e['f'])} · <b>+{fmt(e['g'])}</b> 💰"
 
 
-async def xh_text(scope, uid, chat_id, page):
+async def xh_text(scope, uid, chat_id, page, link=True):
+    LINK[0] = link
     row = await store.read(("u", uid) if scope == "u" else ("g", chat_id))
     items = row["xh"][::-1]
     pages = max(1, -(-len(items) // PAGE_SIZE))
@@ -357,8 +367,14 @@ def xh_kb(scope, page, pages, owner, private=True):
 @r.message(Cmd("история переводов", "переводы", "мои переводы", "txlog", "transfers"))
 async def xh_cmd(m: Message, args: list):
     scope = "u" if is_private(m.chat) else "g"
-    text, page, pages = await xh_text(scope, m.from_user.id, m.chat.id, 1)
-    await say(m, text, markup=xh_kb(scope, page, pages, m.from_user.id, is_private(m.chat)))
+    kbd = None
+    text, page, pages = await xh_text(scope, m.from_user.id, m.chat.id, 1, link=False)
+    kbd = xh_kb(scope, page, pages, m.from_user.id, is_private(m.chat))
+    s = await say(m, text, markup=kbd)
+    linked, _, _ = await xh_text(scope, m.from_user.id, m.chat.id, 1, link=True)
+    if linked != text:
+        with suppress(TelegramBadRequest):
+            await s.edit_text(linked, reply_markup=kbd)
 
 
 @r.callback_query(F.data.startswith("xh:"))
