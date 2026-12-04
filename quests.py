@@ -77,6 +77,43 @@ def period_ids():
     return {"d": d.strftime("%Y%m%d"), "w": d.strftime("%G-W%V"), "m": d.strftime("%Y%m")}
 
 
+# какие счётчики двигает действие: одно действие засчитывается сразу в несколько заданий
+ALSO = {
+    "win": {"play"}, "bet": {"play"}, "bet100": {"bet", "play"}, "kinds": {"play"},
+    "winbet": {"win", "bet", "play"}, "earn": {"winbet", "win", "bet", "play"},
+    "elo": {"win", "play"}, "streak": {"win", "play"}, "opp": {"win", "play"},
+    "winkinds": {"win", "play"},
+}
+
+
+def feeds(a, b):
+    """Выполнение задания a сразу двигает прогресс задания b."""
+    (ea, ka, *_), (eb, kb, *_) = a, b
+    if ea == eb and ka == kb:
+        return True
+    if ea == eb:
+        return kb is None
+    if eb in ALSO.get(ea, ()) or eb == ea:
+        return kb is None or kb == ka
+    return False
+
+
+def clash(a, b):
+    return feeds(a, b) or feeds(b, a)
+
+
+def pick_items(pool, rnd):
+    keys = sorted(pool)
+    rnd.shuffle(keys)
+    chosen = []
+    for k in keys:
+        if all(not clash(pool[k], pool[c]) for c in chosen):
+            chosen.append(k)
+            if len(chosen) == PICK:
+                return chosen
+    return chosen + [k for k in keys if k not in chosen][:PICK - len(chosen)]
+
+
 def roll(P):
     q = P["q"]
     ids = period_ids()
@@ -84,7 +121,7 @@ def roll(P):
         cur = q.get(pk)
         if not isinstance(cur, dict) or cur.get("id") != ids[pk]:
             rnd = random.Random(f"{P['id']}:{pk}:{ids[pk]}")
-            keys = rnd.sample(sorted(pool), PICK)
+            keys = pick_items(pool, rnd)
             q[pk] = {"id": ids[pk], "items": [{"k": k, "n": 0, "done": False} for k in keys]}
 
 
