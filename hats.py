@@ -69,7 +69,7 @@ def menu_kb(row, page=0):
     btns = []
     for e in items:
         price = "" if e in have or e not in PRICE else f" {fmt(discount(PRICE[e]))}"
-        label = f"[{e}]" if row["hat"] == e else (f"⚪ {e}" if e in have else f"{e}{price}")
+        label = f"[{e}]" if row["hat"] == e else (f"🔘 {e}" if e in have else f"{e}{price}")
         btns.append(Btn(text=label, callback_data=f"ht:v:{e}:{row['id']}"))
     rows = [btns[i:i + 3] for i in range(0, len(btns), 3)]
     if n > 1:
@@ -88,7 +88,7 @@ def menu_kb(row, page=0):
 def view_text(row, e):
     prev = f"👤 {hat_tag({**row, 'hat': e})}{clean_name(row['name'])}"
     price = "" if e in owned(row) or e not in PRICE else f"\nЦена: <b>{fmt(discount(PRICE[e]))}</b> 💰"
-    own = "\n⚪ <b>Шляпа у тебя есть</b>" + (" · <b>[надета]</b>" if row["hat"] == e else "") if e in owned(row) else ""
+    own = "\n🔘 <b>Шляпа у тебя есть</b>" + (" · <b>[надета]</b>" if row["hat"] == e else "") if e in owned(row) else ""
     note = "\n<i>Награда за стрик 365 дней.</i>" if e in SPECIAL else ""
     return f"{head(row)}\n{DIV}\nПредпросмотр:\n<blockquote>{prev}</blockquote>{price}{own}{note}"
 
