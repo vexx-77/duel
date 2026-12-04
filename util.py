@@ -185,7 +185,7 @@ def default(kind, ids):
 
 
 def games_of(stats):
-    return sum(stats[k] for k in ("duel_w", "duel_l", "rr_w", "rr_l", "dice_w", "dice_l"))
+    return sum(stats[k] for k in ("duel_w", "duel_l", "rr_w", "rr_l", "dice_w", "dice_l", "ttt_w", "ttt_l", "rps_w", "rps_l"))
 
 
 def is_junk_id(uid):

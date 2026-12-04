@@ -122,6 +122,8 @@ async def main():
             BotCommand(command="duel", description="🎯 Дуэль (ответом, можно со ставкой)"),
             BotCommand(command="roulette", description="🔫 Русская рулетка"),
             BotCommand(command="dice", description="🎲 Кубик"),
+            BotCommand(command="ttt", description="❌ Крестики-нолики"),
+            BotCommand(command="rps", description="✊ Камень-ножницы-бумага"),
             *common,
         ]
         private = [*common, BotCommand(command="settings", description="⚙️ Настройки топа")]

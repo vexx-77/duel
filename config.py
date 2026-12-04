@@ -113,9 +113,12 @@ GAMES = {
     "duel": ("🎯", "ДУЭЛЬ", "Дуэль"),
     "rr": ("🔫", "РУССКАЯ РУЛЕТКА", "Русская рулетка"),
     "dice": ("🎲", "КУБИК", "Кубик"),
+    "ttt": ("❌", "КРЕСТИКИ-НОЛИКИ", "Крестики-нолики"),
+    "rps": ("✊", "КАМЕНЬ-НОЖНИЦЫ-БУМАГА", "Камень-ножницы-бумага"),
 }
-STAT_KEYS = ("duel_w", "duel_l", "rr_w", "rr_l", "dice_w", "dice_l", "won", "lost")
-STAT_COLS = {"duel": ("duel_w", "duel_l"), "rr": ("rr_w", "rr_l"), "dice": ("dice_w", "dice_l")}
+STAT_KEYS = ("duel_w", "duel_l", "rr_w", "rr_l", "dice_w", "dice_l", "ttt_w", "ttt_l", "rps_w", "rps_l", "won", "lost")
+STAT_COLS = {"duel": ("duel_w", "duel_l"), "rr": ("rr_w", "rr_l"), "dice": ("dice_w", "dice_l"),
+            "ttt": ("ttt_w", "ttt_l"), "rps": ("rps_w", "rps_l")}
 DICE_FAIR = "🛡 Кубик бросает сам Telegram — бот не может подкрутить результат."
 NOT_YOURS = "Это не твоя кнопка"
 

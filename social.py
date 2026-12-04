@@ -85,7 +85,8 @@ async def profile(m: Message, args: list, forced=None):
                   f"🔥 Серия побед: <b>{pg['streak']}</b> (рекорд {pg['best_streak']})"]
     stat_block = [pair_line(label, wl(sc, w, l), wl(sg, w, l), private)
                   for label, (w, l) in (("🎯 Дуэли", STAT_COLS["duel"]), ("🔫 Рулетка", STAT_COLS["rr"]),
-                                        ("🎲 Кубик", STAT_COLS["dice"]))]
+                                        ("🎲 Кубик", STAT_COLS["dice"]), ("❌ Крестики-нолики", STAT_COLS["ttt"]),
+                                        ("✊ КНБ", STAT_COLS["rps"]))]
     stat_block.append(pair_line("📊 Ставки", f"+{fmt(sc['won'])} / −{fmt(sc['lost'])}",
                                 f"+{fmt(sg['won'])} / −{fmt(sg['lost'])}", private))
     gb, cb = await ban_of(uid, None if private else m.chat.id)
