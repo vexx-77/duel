@@ -28,8 +28,9 @@ def make_zip(dst):
     return n
 
 
-@r.message(Cmd("backup_data"))
+@r.message(Cmd("backup_data", "бекап", "бэкап", "backup"))
 async def backup(m: Message, args: list):
+    # только админ бота (admin_id из окружения); владелец/админ группы не считается
     if not m.from_user or m.from_user.id not in ADMIN_IDS or not is_private(m.chat):
         return
     await bot.send_message(m.chat.id, "🗄 Собираю архив папки data…")

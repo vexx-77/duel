@@ -129,10 +129,9 @@ async def main():
             except Exception as e:
                 logging.error("Не удалось выставить меню команд (%s): %s", scope.type, e)
         from config import ADMIN_IDS
-        for aid in ADMIN_IDS:
+        for aid in ADMIN_IDS:  # убрать ранее выставленное меню с backup_data
             with suppress(Exception):
-                await bot.set_my_commands([*private, BotCommand(command="backup_data", description="🗄 Бэкап папки data")],
-                                          scope=BotCommandScopeChat(chat_id=aid))
+                await bot.delete_my_commands(scope=BotCommandScopeChat(chat_id=aid))
         with suppress(Exception):
             flags = {k: False for k, f in ChatAdministratorRights.model_fields.items() if f.is_required()}
             flags["can_delete_messages"] = True
