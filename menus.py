@@ -318,6 +318,7 @@ def help_kb(sec, owner, private):
     home = "pm" if private else "main"
     rows = [[b("duel", "🎯 Дуэль"), b("rr", "🔫 Рулетка"), b("dice", "🎲 Кубик")],
             [b("eco", "💰 Пули"), b("tx", "💸 Переводы")],
+            [Btn(text="🎩 Шляпы", callback_data=f"ht:m:0:{owner}")],
             [b(home, "🏠 Меню")]]
     if private:
         rows.append([Btn(text="⚙️ Настройки", callback_data=f"s:open:{owner}:b")])
@@ -342,6 +343,8 @@ async def help_cb(c: CallbackQuery):
     if c.from_user.id != int(owner):
         return await c.answer(NOT_YOURS, show_alert=True)
     private = is_private(c.message.chat)
+    if private and sec == "main":
+        sec = "pm"
     with suppress(TelegramBadRequest):
         await c.message.edit_text(HELP.get(sec, HELP["main"]), reply_markup=help_kb(sec, owner, private))
     await c.answer()

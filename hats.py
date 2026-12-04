@@ -39,25 +39,49 @@ def head(row):
     return f"🎩 <b>ШЛЯПЫ</b>\n{DIV}\nСейчас: {worn} · 💰 <b>{fmt(row['coins'])}</b>"
 
 
-def menu_text(row):
-    return head(row) + "\n<i>Выбери шляпу, чтобы посмотреть, как она будет смотреться в профиле.</i>"
+PER = 12
 
 
-def menu_kb(row):
+def all_items(row):
+    return [h for h, _ in HATS] + [s for s in SPECIAL if s in owned(row)]
+
+
+def pages_of(row):
+    return max(1, -(-len(all_items(row)) // PER))
+
+
+def page_of(row, e):
+    items = all_items(row)
+    return items.index(e) // PER if e in items else 0
+
+
+def menu_text(row, page=0):
+    n = pages_of(row)
+    return (head(row) + f"\n<i>Шляпы по возрастанию цены · страница {min(page, n - 1) + 1}/{n}. "
+            "Выбери шляпу, чтобы примерить её в профиле.</i>")
+
+
+def menu_kb(row, page=0):
     have = owned(row)
-    items = [h for h, _ in HATS] + [s for s in SPECIAL if s in have]
+    n = pages_of(row)
+    page = min(max(0, page), n - 1)
+    items = all_items(row)[page * PER:(page + 1) * PER]
     btns = []
     for e in items:
         mark = "🔘 " if row["hat"] == e else ("✅ " if e in have else "")
         price = "" if e in have or e not in PRICE else f" {fmt(discount(PRICE[e]))}"
         btns.append(Btn(text=f"{mark}{e}{price}", callback_data=f"ht:v:{e}:{row['id']}"))
     rows = [btns[i:i + 3] for i in range(0, len(btns), 3)]
+    if n > 1:
+        rows.append([Btn(text="◀️", callback_data=f"ht:m:{(page - 1) % n}:{row['id']}"),
+                     Btn(text=f"{page + 1}/{n}", callback_data=f"ht:m:{page}:{row['id']}"),
+                     Btn(text="▶️", callback_data=f"ht:m:{(page + 1) % n}:{row['id']}")])
     m = row.get("medal")
     if m and m["s"] == season_now() and row["slot"] != m["s"]:
         rows.append([Btn(text=f"{m['e']} Слот медали на сезон — {fmt(discount(SLOT_PRICE))} 💰", callback_data=f"ht:s:0:{row['id']}")])
     if row["hat"]:
         rows.append([Btn(text="🚫 Снять шляпу", callback_data=f"ht:w:-:{row['id']}")])
-    rows.append([close_btn(row["id"])])
+    rows.append([Btn(text="🏠 Меню", callback_data=f"h:main:{row['id']}"), close_btn(row["id"])])
     return kb(*rows)
 
 
@@ -74,10 +98,10 @@ def view_kb(row, e):
         a = Btn(text="🚫 Снять" if row["hat"] == e else "🎩 Надеть", callback_data=f"ht:w:{'-' if row['hat'] == e else e}:{row['id']}")
     else:
         a = Btn(text=f"Купить за {fmt(discount(PRICE[e]))} 💰", callback_data=f"ht:b:{e}:{row['id']}")
-    return kb([a], [Btn(text="◀️ Назад", callback_data=f"ht:m:0:{row['id']}")], [close_btn(row["id"])])
+    return kb([a], [Btn(text="◀️ Назад", callback_data=f"ht:m:{page_of(row, e)}:{row['id']}")], [close_btn(row["id"])])
 
 
-@r.message(Cmd("купить шляпу", "купить шляпы", "купить шапку", "купить шапки", "шляпа", "шляпы", "шапка", "шапки", args=True))
+@r.message(Cmd("купить шляпу", "купить шляпы", "купить шапку", "купить шапки", "шляпа", "шляпы", "шапка", "шапки", "hats", "hat", args=True))
 async def hat_cmd(m: Message, args: list):
     uid = m.from_user.id
     if is_junk_id(uid):
@@ -125,7 +149,8 @@ async def hat_cb(c: CallbackQuery):
                 note = "Медаль надета до конца сезона"
         row = dict(t.r(("u", uid)))
     e = arg if arg in PRICE or arg in SPECIAL else None
-    text, mk = (view_text(row, e), view_kb(row, e)) if e and act in ("v", "b", "w") and arg != "-" else (menu_text(row), menu_kb(row))
+    pg = int(arg) if act == "m" and arg.isdigit() else page_of(row, row["hat"] or None)
+    text, mk = (view_text(row, e), view_kb(row, e)) if e and act in ("v", "b", "w") and arg != "-" else (menu_text(row, pg), menu_kb(row, pg))
     with suppress(TelegramBadRequest):
         await c.message.edit_text(text, reply_markup=mk)
     await c.answer(note, show_alert=bool(note and note.startswith("Нужно")))

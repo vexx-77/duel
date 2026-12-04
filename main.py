@@ -112,6 +112,7 @@ async def main():
             BotCommand(command="bonus", description="🎁 Ежедневный бонус"),
             BotCommand(command="work", description="🛠 Работа"),
             BotCommand(command="balance", description="💰 Баланс"),
+            BotCommand(command="hats", description="🎩 Шляпы"),
             BotCommand(command="give", description="💸 Передать пули"),
             BotCommand(command="transfers", description="🧾 История переводов"),
             BotCommand(command="help", description="📖 Меню и правила"),

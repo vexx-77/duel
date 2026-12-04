@@ -95,7 +95,10 @@ async def profile(m: Message, args: list, forced=None):
         lines.insert(-1, form)
     if not private:
         lines.append("<i>Статистика и рейтинг — по этому чату. Общая — в личке.</i>")
-    await say(m, "\n".join(lines), markup=kb([close_btn(m.from_user.id)]))
+    rows = [[close_btn(m.from_user.id)]]
+    if uid == m.from_user.id:
+        rows.insert(0, [Btn(text="🎩 Шляпы", callback_data=f"ht:m:0:{uid}")])
+    await say(m, "\n".join(lines), markup=kb(*rows))
 
 
 def user_chats_sync(uid):
