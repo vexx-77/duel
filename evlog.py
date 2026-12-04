@@ -115,6 +115,10 @@ def pretty(kind, f):
         return f"Юзер {u} выполнил задание «{f['text']}»: +{_n(f['reward'])} монет"
     if kind == "setting":
         return f"Юзер {u} изменил настройку «{f['what']}» на «{f['value']}»"
+    if kind == "ban":
+        until = "навсегда" if not f.get("until") else "до " + datetime.fromtimestamp(f["until"]).strftime("%d.%m.%Y %H:%M")
+        why = f", причина: {f['why']}" if f.get("why") else ""
+        return f"Админ {u}: бан {f['scope']} {f['action']} для {f['target']} ({until}){why}"
     if kind == "backup":
         return f"Админ {u} скачал бэкап data: файлов {f['files']}, {f['size']} байт"
     if kind == "event":

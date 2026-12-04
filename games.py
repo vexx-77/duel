@@ -14,7 +14,7 @@ import ctx
 from config import BOT_NAME, CANCEL_TTL, CHALLENGE_TIMEOUT, DICE_ANIM, DICE_FAIR, DIV, DUEL_AIM, DUEL_CHANCE, DUEL_DRAW_AT, DUEL_FIRST_SHOT, DUEL_LONG_AT, DUEL_MAX_AIM, DUEL_MISS, ELO_K, ELO_SCALE, FLEE_CONFIRM, GAMES, LOSS_CD, LOSS_RATIO, REFUSE_CD, NOT_YOURS, PENDING_TTL, PERSONAL_HISTORY_MAX, RESULT_TTL, RR_CHAMBERS, RR_SPINS, STAT_COLS, STREAK_BONUS_CAP, TURN_TIMEOUT, WATCH_EVERY
 from util import clean_name, day_hit, dur, esc, fmt, give_ach, left
 from storage import store
-from core import Cmd, _del, bg, ensure, err, is_private, kb, me, mention, parse_amount, say, schedule, th, track, unschedule
+from core import Cmd, _del, ban_of, ban_plate, bg, ensure, err, is_private, kb, me, mention, parse_amount, say, schedule, th, track, unschedule
 from quests import qp
 from units import plural
 from evlog import C, U, evt
@@ -51,6 +51,7 @@ class Game:
     result: list = field(default_factory=list)
     nudges: list = field(default_factory=list)
     solo: bool = False
+    fast: bool = False
     flee: dict = field(default_factory=dict)
     shown: str = ""
     bonus: dict = field(default_factory=dict)
@@ -142,7 +143,7 @@ def game_text(g: Game):
         st = f"💰 Ставка: <b>{fmt(g.stake)} {plural(g.stake)}</b>" if g.stake else "⭐ Ставка: только рейтинг"
         fair = f"\n{DICE_FAIR}" if g.kind == "dice" else ""
         return (f"{g.title()}\n{DIV}\n"
-                f"{esc(g.an)} бросает вызов\n"
+                f"{mention(g.a, g.an)} бросает вызов\n"
                 f"<blockquote>Соперник: {tgt}\n{st}{fair}</blockquote>\n"
                 f"⏱ На ответ <b>{dur(CHALLENGE_TIMEOUT)}</b>")
     if g.state == "done":
@@ -416,7 +417,7 @@ async def finish_solo(g: Game, w, l, why):
     g.result = [f"🏆 <b>Победа:</b> {rm(g, w)}", f"💀 <b>Поражение:</b> {rm(g, l)}",
                 "<i>Тренировка: рейтинг и статистика не меняются</i>"]
     release(g)
-    drop_dice(g, 2)
+    drop_dice(g, 5 if g.fast else 2)
     await redraw(g)
     schedule(g.chat, g.msg, RESULT_TTL, [g.cmd])
 
@@ -488,7 +489,7 @@ async def finish(g: Game, w, l, why):
     for qu, qt, qr in quest_done:
         g.result.append(f"🎯 {g.m(qu)}: «{qt}» · +{fmt(qr)} 💰")
     release(g)
-    drop_dice(g, 2)
+    drop_dice(g, 5 if g.fast else 2)
     await redraw(g)
     schedule(g.chat, g.msg, RESULT_TTL, [g.cmd])
 
@@ -576,7 +577,7 @@ async def dice_flow(g: Game):
                                                                      allow_sending_without_reply=True))
                 msgs.append(s.message_id)
                 g.dice_msgs.append(s.message_id)
-                await asyncio.sleep(DICE_ANIM)
+                await asyncio.sleep(0.3 if g.fast else DICE_ANIM)
                 if g.state != "fight":
                     return
                 vals[u] = g.dice[u] = s.dice.value
@@ -587,9 +588,9 @@ async def dice_flow(g: Game):
             g.log.append("🤝 Ничья — перебрасываем")
             g.dice = {}
             await redraw(g)
-            await asyncio.sleep(1.5)
+            await asyncio.sleep(0.5 if g.fast else 1.5)
             for mid in msgs:
-                bg(_del(g.chat, mid, 0))
+                bg(_del(g.chat, mid, 5 if g.fast else 0))
                 g.dice_msgs.remove(mid)
         async with g.lock:
             if g.state != "fight":
@@ -673,11 +674,11 @@ async def join_bot(c: CallbackQuery, g: Game, user):
         await redraw(g)
 
 
-async def make_solo(chat_id, thread, user, kind, cmd_msg):
+async def make_solo(chat_id, thread, user, kind, cmd_msg, fast=False):
     if user.id in BUSY:
         return BUSY_MARK
     g = Game(id=next(SEQ), kind=kind, chat=chat_id, a=user.id, an=clean_name(user.full_name), b=ctx.BOT_ID,
-             bn=BOT_NAME, stake=0, thread=thread, cmd=cmd_msg, solo=True, state="fight")
+             bn=BOT_NAME, stake=0, thread=thread, cmd=cmd_msg, solo=True, state="fight", fast=fast)
     solo_init(g)
     GAMES_LIVE[g.id] = g
     BUSY[user.id] = g.id
@@ -696,9 +697,9 @@ async def make_solo(chat_id, thread, user, kind, cmd_msg):
     return None
 
 
-async def make_game(chat_id, thread, user, kind, tid, tname, stake, cmd_msg):
+async def make_game(chat_id, thread, user, kind, tid, tname, stake, cmd_msg, fast=False):
     if tid == ctx.BOT_ID:
-        return await make_solo(chat_id, thread, user, kind, cmd_msg)
+        return await make_solo(chat_id, thread, user, kind, cmd_msg, fast)
     if user.id in BUSY:
         return BUSY_MARK
     BUSY[user.id] = -1
@@ -719,7 +720,7 @@ async def make_game(chat_id, thread, user, kind, tid, tname, stake, cmd_msg):
         BUSY.pop(user.id, None)
         raise
     g = Game(id=next(SEQ), kind=kind, chat=chat_id, a=user.id, an=clean_name(user.full_name), b=tid, bn=tname,
-             stake=stake, thread=thread, cmd=cmd_msg)
+             stake=stake, thread=thread, cmd=cmd_msg, fast=fast)
     GAMES_LIVE[g.id] = g
     BUSY[user.id] = g.id
     try:
@@ -761,6 +762,11 @@ async def challenge(m: Message, args: list, kind: str, forced=None):
     solo_words = {"соло", "solo", "бот", "bot"}
     if ctx.BOT_USERNAME:
         solo_words.add("@" + ctx.BOT_USERNAME.lower())
+    fast = False
+    if kind == "dice":  # секретный ключ: без паузы на анимацию кубиков
+        fast_words = {"фаст", "фастом", "быстро", "fast"}
+        fast = any(a.lower() in fast_words for a in args)
+        args = [a for a in args if a.lower() not in fast_words]
     solo = any(a.lower() in solo_words for a in args)
     rp = m.reply_to_message
     if rp and rp.from_user and rp.from_user.id == ctx.BOT_ID:
@@ -772,7 +778,7 @@ async def challenge(m: Message, args: list, kind: str, forced=None):
                          markup=add_to_group_kb())
     u = m.from_user
     if solo:
-        res = await make_game(m.chat.id, th(m), u, kind, ctx.BOT_ID, BOT_NAME, 0, m.message_id)
+        res = await make_game(m.chat.id, th(m), u, kind, ctx.BOT_ID, BOT_NAME, 0, m.message_id, fast)
         if res == BUSY_MARK:
             return await busy_prompt(m, kind, ctx.BOT_ID, BOT_NAME, 0)
         if res:
@@ -809,7 +815,11 @@ async def challenge(m: Message, args: list, kind: str, forced=None):
         return await err(m, "сам с собой не получится.")
     if tid and (w := REFUSE_CD - (time.time() - REFUSED.get((u.id, tid), 0))) > 0:
         return await err(m, f"вызов для {mention(tid, tname)} недавно был отклонён — повторить можно через {left(w)}.")
-    res = await make_game(m.chat.id, th(m), u, kind, tid, tname, stake, m.message_id)
+    if tid:
+        gb, cb = await ban_of(tid, m.chat.id)
+        if gb or cb:
+            return await err(m, "этого игрока вызвать нельзя.\n" + "\n".join(ban_plate(gb, cb)))
+    res = await make_game(m.chat.id, th(m), u, kind, tid, tname, stake, m.message_id, fast)
     if res == BUSY_MARK:
         return await busy_prompt(m, kind, tid, tname, stake)
     if res:

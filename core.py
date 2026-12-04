@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import time
+from datetime import datetime
 from aiogram import BaseMiddleware
 from aiogram.filters import Filter
 from aiogram.types import (CallbackQuery, ChatMemberUpdated, InlineKeyboardButton as Btn, InlineKeyboardMarkup, Message)
@@ -8,7 +9,7 @@ from contextlib import suppress
 import ctx
 import events
 from evlog import C, U, evt
-from config import ANON, DEL_TIME, DIV, ERR_TTL, FLOOD_DELAY, GROUPS, INFO_TTL, KEEP_LAST, STALE_TTL, UNAME_CHECK
+from config import ADMIN_IDS, ANON, MSK, DEL_TIME, DIV, ERR_TTL, FLOOD_DELAY, GROUPS, INFO_TTL, KEEP_LAST, STALE_TTL, UNAME_CHECK
 from util import clean_name, esc, hat_tag, is_junk_id
 from storage import store
 from ctx import bot, r
@@ -303,6 +304,35 @@ async def check_usernames(uid):
             t.w(("u", uid)).update(upd)
 
 
+def ban_live(rec):
+    if isinstance(rec, dict) and rec and (not rec.get("until") or rec["until"] > time.time()):
+        return rec
+    return None
+
+
+async def ban_of(uid, chat_id=None):
+    """(бан в боте, бан в этом чате) — только действующие."""
+    gb = ban_live((await store.read(("u", uid))).get("ban"))
+    cb = None
+    if chat_id:
+        cb = ban_live((await store.read(("g", chat_id))).get("bans", {}).get(str(uid)))
+    return gb, cb
+
+
+def ban_lines(rec, scope):
+    head = "[ 📛 Забанен в боте. ]" if scope == "g" else "[ 📛 Забанен в этом чате. ]"
+    out = [f"<b>{head}</b>"]
+    out.append("<b>⏳ До: " + datetime.fromtimestamp(rec["until"], MSK).strftime("%d.%m.%Y %H:%M") + " МСК</b>"
+               if rec.get("until") else "<b>⏳ Навсегда</b>")
+    if rec.get("why"):
+        out.append(f"<b>📝 Причина:</b> {esc(rec['why'])}")
+    return out
+
+
+def ban_plate(gb, cb):
+    return (ban_lines(gb, "g") if gb else []) + (ban_lines(cb, "c") if cb else [])
+
+
 class Gate(BaseMiddleware):
     async def __call__(self, handler, event, data):
         msg = event.message if isinstance(event, CallbackQuery) else event
@@ -312,6 +342,10 @@ class Gate(BaseMiddleware):
         if not u or u.is_bot or is_junk_id(u.id) or getattr(msg, "sender_chat", None):
             return
         chat = msg.chat
+        if u.id not in ADMIN_IDS:
+            gb, cb = await ban_of(u.id, chat.id if chat.type in GROUPS else None)
+            if gb or cb:
+                return
         if chat.type in GROUPS and await locked(chat.id):
             if isinstance(event, CallbackQuery):
                 with suppress(Exception):

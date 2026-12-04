@@ -11,7 +11,7 @@ import events
 from config import PAGE_SIZE, PERSONAL_XH_MAX, DAILY_CD, DIV, INFO_TTL, JOBS, MSK, NOT_YOURS, TX_CD, TX_CONFIRM, TX_CONFIRM2, TX_FEE, TX_FREE_DAY, TX_TTL, WORK_CD
 from util import clean_name, esc, hat_tag, pct, dur, fmt, is_junk_id, left, work_mult
 from storage import store
-from core import Cmd, close_btn, ensure, err, is_private, kb, me, mention, parse_amount, say, schedule, unschedule
+from core import Cmd, ban_of, ban_plate, close_btn, ensure, err, is_private, kb, me, mention, parse_amount, say, schedule, unschedule
 from quests import qp
 from evlog import C, U, evt
 from pick import PICK_HANDLERS, lookup_arg, is_amount, resolve_user
@@ -162,6 +162,9 @@ async def give_cmd(m: Message, args: list, forced=None):
                             "или <code>скинуть @ник 500</code>")
     if tid == sid:
         return await err(m, "самому себе переводить нечего.")
+    gb, cb = await ban_of(tid, m.chat.id if not is_private(m.chat) else None)
+    if gb or cb:
+        return await err(m, "этому игроку перевести нельзя.\n" + "\n".join(ban_plate(gb, cb)))
     if is_junk_id(tid):
         return await err(m, "этому получателю перевести нельзя.")
     if (pay := xfer_plan(p, amt, recv)[2]) > p["coins"]:

@@ -7,7 +7,7 @@ from contextlib import suppress
 from config import DATA_DIR, DIV, NOT_YOURS, STAT_COLS, TOP_SIZE
 from util import ACH, day_flame, hat_tag, age_text, clean_name, esc, fmt, fmt_dt, is_junk_id, rank, signed, winrate
 from storage import store
-from core import Cmd, _del, bg, close_btn, ensure, err, is_private, kb, me, mention, public_name, say, unschedule
+from core import Cmd, _del, ban_of, ban_plate, bg, close_btn, ensure, err, is_private, kb, me, mention, public_name, say, unschedule
 from pick import PICK_HANDLERS, lookup_arg, resolve_user
 from games import BUSY
 from ctx import r
@@ -84,7 +84,9 @@ async def profile(m: Message, args: list, forced=None):
                                         ("🎲 Кубик", STAT_COLS["dice"]))]
     stat_block.append(pair_line("📊 Ставки", f"+{fmt(sc['won'])} / −{fmt(sc['lost'])}",
                                 f"+{fmt(sg['won'])} / −{fmt(sg['lost'])}", private))
-    lines = [f"👤 {hat_tag(pg)}<b>{label}</b>{status}", f"<b>{rank(pc['rating'])}</b>{' · ' + day_flame(pg) if day_flame(pg) else ''}", DIV,
+    gb, cb = await ban_of(uid, None if private else m.chat.id)
+    plate = ban_plate(gb, cb)
+    lines = [*plate, f"👤 {hat_tag(pg)}<b>{label}</b>{status}", f"<b>{rank(pc['rating'])}</b>{' · ' + day_flame(pg) if day_flame(pg) else ''}", DIV,
              "<blockquote>" + "\n".join(main_block) + "</blockquote>",
              "<blockquote>" + "\n".join(stat_block) + "</blockquote>",
              f"📅 В боте с <b>{fmt_dt(pg['created'])}</b> МСК ({age_text(pg['created'])})"]

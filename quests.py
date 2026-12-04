@@ -173,7 +173,7 @@ def until(pk):
 
 def quest_text(P):
     parts = [f"📋 <b>ЗАДАНИЯ</b>\n{DIV}"]
-    for pk, title, icon in (("d", "Ежедневные", "☀️"), ("w", "Недельные", "📅"), ("m", "Месячные", "🗓")):
+    for pk, title, icon in (("d", "Ежедневные", "☀️"), ("w", "Еженедельные", "📅"), ("m", "Ежемесячные", "🗓")):
         lines = []
         for it in P["q"][pk]["items"]:
             df = POOLS[pk].get(it["k"])
