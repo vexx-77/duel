@@ -176,12 +176,12 @@ def default(kind, ids):
     if kind == "u":
         return {"v": 2, "id": ids[0], "name": "?", "uname": "", "unames": [], "coins": START_COINS,
                 "rating": START_RATING, "streak": 0, "best_streak": 0, "last_daily": 0.0, "last_work": 0.0,
-                "hide_link": False, "anon": False, "frozen": 0, "fee_recv": False, "hat": "", "hats": [], "medal": None, "slot": "", "dstreak": {}, "rp": [], "ach": [], "q": {}, "x_day": "", "x_sum": 0, "x_to": {}, "xh": [], "stats": new_stats(), "history": [],
+                "hide_link": False, "anon": False, "frozen": 0, "fee_recv": False, "hat": "", "hats": [], "medal": None, "slot": "", "dstreak": {}, "ach": [], "q": {}, "x_day": "", "x_sum": 0, "x_to": {}, "xh": [], "stats": new_stats(), "history": [],
                 "created": now}
     if kind == "gu":
         return {"v": 2, "gid": ids[0], "id": ids[1], "rating": START_RATING, "stats": new_stats(),
                 "created": now}
-    return {"v": 2, "id": ids[0], "title": "", "history": [], "xh": [], "gone": False, "act": 0.0, "rp18": False, "pin": True, "ev": True, "last_ev": "", "created": now}
+    return {"v": 2, "id": ids[0], "title": "", "history": [], "xh": [], "gone": False, "act": 0.0, "pin": True, "ev": True, "last_ev": "", "created": now}
 
 
 def games_of(stats):
@@ -228,7 +228,7 @@ def normalize(kind, data, ids):
         elif k == "x_to":
             if isinstance(v, dict):
                 base[k] = {str(a): float(b) for a, b in v.items() if isinstance(b, (int, float))}
-        elif k in ("hats", "rp", "ach"):
+        elif k in ("hats", "ach"):
             if isinstance(v, list):
                 base[k] = [str(x) for x in v if x]
         elif k in ("medal", "dstreak"):

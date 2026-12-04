@@ -4,7 +4,7 @@ import time
 from aiogram import Bot, Dispatcher, F
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
-from aiogram.types import (BotCommand, BotCommandScopeAllGroupChats, BotCommandScopeAllPrivateChats, ChatAdministratorRights, Message)
+from aiogram.types import (BotCommand, BotCommandScopeChat, BotCommandScopeAllGroupChats, BotCommandScopeAllPrivateChats, ChatAdministratorRights, Message)
 from contextlib import suppress
 from datetime import datetime
 import ctx
@@ -20,9 +20,9 @@ import quests  # noqa: F401
 import events
 from units import Units
 import hats  # noqa: F401
-import rp  # noqa: F401
 import tourney  # noqa: F401
 import dday  # noqa: F401
+import backup  # noqa: F401
 import season
 import games  # noqa: F401
 import social  # noqa: F401
@@ -128,6 +128,11 @@ async def main():
                 await bot.set_my_commands(cmds, scope=scope)
             except Exception as e:
                 logging.error("Не удалось выставить меню команд (%s): %s", scope.type, e)
+        from config import ADMIN_IDS
+        for aid in ADMIN_IDS:
+            with suppress(Exception):
+                await bot.set_my_commands([*private, BotCommand(command="backup_data", description="🗄 Бэкап папки data")],
+                                          scope=BotCommandScopeChat(chat_id=aid))
         with suppress(Exception):
             flags = {k: False for k, f in ChatAdministratorRights.model_fields.items() if f.is_required()}
             flags["can_delete_messages"] = True

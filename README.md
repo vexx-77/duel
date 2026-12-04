@@ -1,10 +1,10 @@
 # 🤠 Duel — игровой бот для Telegram
 
-Дуэль, русская рулетка и кубик, рейтинг ELO, монеты на ставки. Работает в любых группах, без магазинов и доната.
+Дуэль, русская рулетка и кубик, рейтинг ELO, пули на ставки, шляпы, события, турниры. Работает в любых группах, без доната и pay-to-win.
 
 ## Запуск
 ```
-/app/main.py     # точка входа, остальные модули лежат рядом: config, util, storage, core, pick, games, social, money, menus, nick, ctx, evlog
+/app/main.py     # точка входа, остальные модули лежат рядом: config, util, storage, core, pick, games, social, money, menus, nick, ctx, evlog, hats, season, events, tourney, dday, quests, units, backup
 /app/.env        # token, del_time (см. .env.example)
 /app/data/       # статистика пользователей по группам: group_<id>/user_<id>.json
 /app/data/global/ # users/user_<id>.json (общие данные и личная история), groups/group_<id>.json (история группы)

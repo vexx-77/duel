@@ -49,16 +49,13 @@ async def can_manage(uid, chat_id):
 def gs_text(g):
     return (f"⚙️ <b>НАСТРОЙКИ ГРУППЫ</b>\n{DIV}\n<blockquote>"
             f"🎉 События дня и турнир: {onoff(g['ev'])}\n"
-            f"📌 Закреплять событие: {onoff(g['pin'])}\n"
-            f"🔞 РП 18+: {onoff(g['rp18'])}</blockquote>\n\n"
-            "<i>Менять может владелец чата. РП 18+ включает только админ бота. "
-            "Личные настройки — в личке со мной.</i>")
+            f"📌 Закреплять событие: {onoff(g['pin'])}</blockquote>\n\n"
+            "<i>Менять может владелец чата. Личные настройки — в личке со мной.</i>")
 
 
 def gs_kb(g, gid, owner):
     rows = [[Btn(text="🎉 События и турнир: " + onoff(g["ev"]), callback_data=f"gs:ev:{gid}:{owner}")],
-            [Btn(text="📌 Закреп: " + onoff(g["pin"]), callback_data=f"gs:pin:{gid}:{owner}")],
-            [Btn(text="🔞 РП 18+: " + onoff(g["rp18"]), callback_data=f"gs:rp18:{gid}:{owner}")]]
+            [Btn(text="📌 Закреп: " + onoff(g["pin"]), callback_data=f"gs:pin:{gid}:{owner}")]]
     if ctx.BOT_USERNAME:
         rows.append([Btn(text="⚙️ Личные настройки", url=f"https://t.me/{ctx.BOT_USERNAME}?start=settings")])
     return kb(*rows, [close_btn(owner)])
@@ -70,8 +67,8 @@ async def gs_cb(c: CallbackQuery):
     gid = int(gid)
     if c.from_user.id != int(owner):
         return await c.answer(NOT_YOURS, show_alert=True)
-    if what == "rp18" and c.from_user.id not in ADMIN_IDS:
-        return await c.answer("РП 18+ включает только админ бота", show_alert=True)
+    if what not in ("ev", "pin"):
+        return await c.answer()
     if not await can_manage(c.from_user.id, gid):
         return await c.answer("Менять настройки может владелец чата", show_alert=True)
     async with store.tx(("g", gid)) as t:
@@ -244,7 +241,7 @@ HELP = {
 💰 <code>баланс</code> — свой или чужой
 💸 <code>передать 500 ник</code> — перевод пуль
 🧾 <code>переводы</code> — история переводов
-🎭 <code>рп</code> — РП-команды · 🎩 <code>купить шляпу</code></blockquote>
+🎩 <code>купить шляпу</code> — шляпы</blockquote>
 <i>Правила каждой игры — кнопками ниже 👇</i>""",
     "pm": f"""🎰 <b>ИГРОВОЙ КЛУБ</b>
 {DIV}
@@ -288,16 +285,6 @@ HELP = {
 <blockquote>Бот бросает кубик за каждого по очереди — у кого больше, тот забирает банк.
 Ничья — кубики удаляются и бросаются заново.</blockquote>
 {DICE_FAIR}""",
-    "rp": f"""🎭 <b>РП-КОМАНДЫ</b>
-{DIV}
-<blockquote>Ответь на сообщение игрока и напиши, например, <code>обнять</code> — бот ответит на это сообщение. Список: <code>рп</code>.
-Со следующей строки можно добавить реплику (до 128 символов): бот допишет «Сказав «…»» или похожее.
-К команде можно дописать пару слов: <code>выебать жестко</code> → «… выебал … жестко 🔞».
-Между одной парой игроков — не чаще раза в 5 секунд, лишнее бот молча удаляет.
-Есть платные команды (<code>купить рп имя</code>) и подарки (<code>подарить рп имя</code>, <code>подарить шляпу 👑</code>).
-Своя команда: <code>создать рп слово | &lt;my-name&gt; делает что-то с &lt;target-name&gt; 🙂</code> — 5 000 💰, проверяет админ.
-18+ включает владелец в настройках группы.</blockquote>
-<i>РП-сообщения не удаляются автоматически. РП-действие в сутки продлевает стрик дней.</i>""",
     "tx": f"""💸 <b>ПЕРЕВОДЫ</b>
 {DIV}
 <blockquote><code>передать 500</code> — ответом на сообщение
@@ -330,7 +317,7 @@ def help_kb(sec, owner, private):
         return Btn(text=("● " if sec == key else "") + text, callback_data=f"h:{key}:{owner}")
     home = "pm" if private else "main"
     rows = [[b("duel", "🎯 Дуэль"), b("rr", "🔫 Рулетка"), b("dice", "🎲 Кубик")],
-            [b("eco", "💰 Пули"), b("tx", "💸 Переводы"), b("rp", "🎭 РП")],
+            [b("eco", "💰 Пули"), b("tx", "💸 Переводы")],
             [b(home, "🏠 Меню")]]
     if private:
         rows.append([Btn(text="⚙️ Настройки", callback_data=f"s:open:{owner}:b")])

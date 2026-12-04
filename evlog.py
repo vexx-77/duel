@@ -115,12 +115,8 @@ def pretty(kind, f):
         return f"Юзер {u} выполнил задание «{f['text']}»: +{_n(f['reward'])} монет"
     if kind == "setting":
         return f"Юзер {u} изменил настройку «{f['what']}» на «{f['value']}»"
-    if kind == "rp":
-        return f"Юзер {u}{c} применил РП-команду «{f['cmd']}» к {_who(f['to'])}"
-    if kind == "rp_create":
-        return f"Юзер {u}{c} предложил свою РП-команду «{f['name']}»: {f['text']}"
-    if kind == "rp_mod":
-        return f"Админ {u} {f['action'].lower()} РП-команду «{f['name']}»"
+    if kind == "backup":
+        return f"Админ {u} скачал бэкап data: файлов {f['files']}, {f['size']} байт"
     if kind == "event":
         return f"Событие дня ({'награды ×2,5' if f['kind'] == 'mult' else 'скидка 10%'}) объявлено в чатах: {f['chats']}"
     if kind == "season":

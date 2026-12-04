@@ -6,9 +6,9 @@ from contextlib import suppress
 import ctx
 from config import DIV, SLOT_PRICE
 from events import discount
-from util import clean_name, fmt, hat_tag, is_junk_id, season_name, season_now
+from util import clean_name, esc, fmt, hat_tag, is_junk_id, season_name, season_now
 from storage import store
-from core import Cmd, close_btn, ensure, is_private, kb, say
+from core import Cmd, close_btn, ensure, err, is_private, kb, say
 from pick import lookup_arg
 from evlog import U, evt
 from ctx import bot, r
@@ -126,3 +126,42 @@ async def hat_cb(c: CallbackQuery):
     with suppress(TelegramBadRequest):
         await c.message.edit_text(text, reply_markup=mk)
     await c.answer(note, show_alert=bool(note and note.startswith("Нужно")))
+
+
+def target_of(m, args):
+    rep = m.reply_to_message
+    if rep and rep.from_user and not rep.from_user.is_bot and not is_private(m.chat):
+        return rep.from_user.id, args
+    rest, tid = [], None
+    for a in args:
+        h = lookup_arg(a)
+        if h and tid is None:
+            tid = h
+        else:
+            rest.append(a)
+    return (tid, rest) if tid else (None, args)
+
+
+@r.message(Cmd("подарить шляпу", "подарить шапку", args=True))
+async def hat_gift(m: Message, args: list):
+    tid, rest = target_of(m, args)
+    hat = find(rest[0]) if rest else None
+    if not tid or not hat or hat not in PRICE:
+        return await err(m, "формат: <code>подарить шляпу 👑</code> ответом на сообщение игрока или с @ником.")
+    if tid == m.from_user.id or is_junk_id(tid):
+        return await err(m, "так подарить нельзя.")
+    price = discount(PRICE[hat])
+    res, tname = None, ""
+    async with store.tx(("u", m.from_user.id), ("u", tid)) as t:
+        P, T = t.r(("u", m.from_user.id)), t.r(("u", tid))
+        if hat in T["hats"]:
+            res = "у этого игрока такая шляпа уже есть."
+        elif P["coins"] < price:
+            res = f"не хватает пуль — нужно {fmt(price)} 💰, у тебя {fmt(P['coins'])} 💰"
+        else:
+            t.w(("u", m.from_user.id))["coins"] -= price
+            t.w(("u", tid))["hats"].append(hat)
+            tname = T["name"]
+    if res:
+        return await err(m, res)
+    await say(m, f"🎁 Подарок для <b>{esc(tname)}</b>: шляпа {hat} ({fmt(price)} 💰). Надеть — <code>купить шляпу</code>.")
