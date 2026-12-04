@@ -49,7 +49,7 @@ async def can_manage(uid, chat_id):
 def gs_text(g):
     return (f"⚙️ <b>НАСТРОЙКИ ГРУППЫ</b>\n{DIV}\n<blockquote>"
             f"🎉 События дня и турнир: {onoff(g['ev'])}\n"
-            f"📌 Закреплять событие: {onoff(g['pin'])}</blockquote>\n\n"
+            f"📌 Закреп события (с уведомлением, на полчаса): {onoff(g['pin'])}</blockquote>\n\n"
             "<i>Менять может владелец чата. Личные настройки — в личке со мной.</i>")
 
 

@@ -70,11 +70,14 @@ def hm(ts):
 
 
 def text(st):
+    when = f"⏰ До <b>{hm(st['end'])}</b> МСК (30 минут)"
     if st["kind"] == "mult":
-        return (f"🔥 <b>ЗОЛОТЫЕ ПОЛЧАСА</b>\n━━━━━ ✦ ━━━━━\nДо {hm(st['end'])} МСК награды за работу, "
-                "бонус и задания — <b>×2,5</b>!")
-    return (f"🏷 <b>РАСПРОДАЖА</b>\n━━━━━ ✦ ━━━━━\nДо {hm(st['end'])} МСК скидка <b>10%</b> "
-            "(не больше 200 💰) на шляпы.")
+        return ("🔥 <b>ЗОЛОТЫЕ ПОЛЧАСА</b>\n━━━━━ ✦ ━━━━━\n<blockquote>"
+                "💰 Награды за <b>работу</b>, <b>бонус</b> и <b>задания</b> — <b>×2,5</b>\n"
+                f"{when}</blockquote>\n<i>Успей сходить на работу, забрать бонус и закрыть задания!</i>")
+    return ("🏷 <b>РАСПРОДАЖА ШЛЯП</b>\n━━━━━ ✦ ━━━━━\n<blockquote>"
+            "🎩 Скидка <b>10%</b> на все шляпы (не больше 200 💰)\n"
+            f"{when}</blockquote>\n<i>Открой меню командой /hats и примерь обновку!</i>")
 
 
 async def chats():
@@ -101,7 +104,7 @@ async def start(st):
         st["msgs"][str(gid)] = [s.message_id, False]
         if pin:
             with suppress(Exception):
-                await bot.pin_chat_message(gid, s.message_id, disable_notification=True)
+                await bot.pin_chat_message(gid, s.message_id, disable_notification=False)
                 st["msgs"][str(gid)][1] = True
     st["started"] = True
     save(st)

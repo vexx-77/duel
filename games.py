@@ -399,6 +399,11 @@ def delta_text(dc, dg, sign):
     return s
 
 
+def rm(g, u):
+    d = f" · 🎲 <b>{g.dice[u]}</b>" if g.kind == "dice" and u in g.dice else ""
+    return g.m(u) + d
+
+
 def plain_log(g):
     return [re.sub(r"<[^>]+>", "", x) for x in g.log]
 
@@ -408,7 +413,7 @@ async def finish_solo(g: Game, w, l, why):
     g.ver += 1
     g.log.append(why)
     evt("game_end", chat=C(g.chat), game=g.kind, gid=g.id, solo=True, w=U(w), l=U(l), stake=0, moves=plain_log(g))
-    g.result = [f"🏆 <b>Победа:</b> {g.m(w)}", f"💀 <b>Поражение:</b> {g.m(l)}",
+    g.result = [f"🏆 <b>Победа:</b> {rm(g, w)}", f"💀 <b>Поражение:</b> {rm(g, l)}",
                 "<i>Тренировка: рейтинг и статистика не меняются</i>"]
     release(g)
     drop_dice(g, 2)
@@ -473,8 +478,8 @@ async def finish(g: Game, w, l, why):
     evt("game_end", chat=C(g.chat), game=g.kind, gid=g.id, w=U(w), l=U(l), stake=g.stake, bonus=bonus,
         elo=[gain_g, -loss_g], moves=plain_log(g))
     money = f" · +{fmt(pot)} 💰" if pot else ""
-    g.result = [f"🏆 <b>Победа:</b> {g.m(w)}", f"     {delta_text(gain_c, gain_g, '+')}{money}",
-                f"💀 <b>Поражение:</b> {g.m(l)}",
+    g.result = [f"🏆 <b>Победа:</b> {rm(g, w)}", f"     {delta_text(gain_c, gain_g, '+')}{money}",
+                f"💀 <b>Поражение:</b> {rm(g, l)}",
                 f"     {delta_text(loss_c, loss_g, '−')} · отдых {LOSS_CD} сек"]
     if bonus:
         g.result.append(f"🔥 Серия из {st} побед · +{fmt(bonus)} 💰")
