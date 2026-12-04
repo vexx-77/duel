@@ -1,3 +1,4 @@
+import logging
 import re
 import time
 from aiogram import F
@@ -49,8 +50,9 @@ async def can_manage(uid, chat_id):
 def gs_text(g):
     return (f"⚙️ <b>НАСТРОЙКИ ГРУППЫ</b>\n{DIV}\n<blockquote>"
             f"🎉 События дня и турнир: {onoff(g['ev'])}\n"
-            f"📌 Закреп события (с уведомлением, на полчаса): {onoff(g['pin'])}</blockquote>\n\n"
-            "<i>Менять может владелец чата. Личные настройки — в личке со мной.</i>")
+            f"📌 Закреп события: {onoff(g['pin'])}</blockquote>\n\n"
+            "<i>Событие закрепляется на полчаса, уведомление приходит один раз — при закреплении.\n"
+            "Менять может владелец чата. Личные настройки — в личке со мной.</i>")
 
 
 def gs_kb(g, gid, owner):
@@ -76,8 +78,13 @@ async def gs_cb(c: CallbackQuery):
         g[what] = not g[what]
         g = dict(g)
     evt("setting", u=U(c.from_user), chat=C(c.message.chat), what="группа: " + what, value=str(g[what]))
-    with suppress(TelegramBadRequest):
+    try:
         await c.message.edit_text(gs_text(g), reply_markup=gs_kb(g, gid, owner))
+    except TelegramBadRequest as e:
+        if "not modified" not in str(e):
+            logging.error("Настройки группы: не удалось обновить меню: %s", e)
+            await bot.send_message(c.message.chat.id, gs_text(g), reply_markup=gs_kb(g, gid, owner),
+                                   message_thread_id=c.message.message_thread_id if c.message.is_topic_message else None)
     await c.answer("Сохранено")
 
 
