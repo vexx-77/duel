@@ -198,7 +198,7 @@ def tabs(owner, admin, bot_tab, many, cmd_tab=False):
                      Btn(text=("● " if not bot_tab and not cmd_tab else "") + "💬 Чаты", callback_data=f"st:{owner}:0"),
                      Btn(text=("● " if cmd_tab else "") + "📈 Команды", callback_data=f"st:{owner}:cmd")])
     if many and not bot_tab and not cmd_tab:
-        rows.append([Btn(text="◀️ К чатам", callback_data=f"st:{owner}:0")])
+        rows.append([Btn(text="‹ К чатам", callback_data=f"st:{owner}:0")])
     rows.append([close_btn(owner)])
     return kb(*rows)
 

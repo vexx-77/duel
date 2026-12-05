@@ -6,7 +6,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton as Btn, Message
 from config import (CHALLENGE_TIMEOUT, DAILY_CD, DIV, DUEL_AIM, DUEL_CHANCE, DUEL_DRAW_AT, DUEL_FIRST_SHOT, DUEL_LONG_AT,
                     DUEL_MAX_AIM, LOSS_CD, NOT_YOURS, RANKS, RR_CHAMBERS, RR_SPINS, START_COINS, STREAK_BONUS_CAP,
                     TURN_TIMEOUT, TX_CD, TX_CONFIRM, TX_FEE, TX_FREE_DAY, WORK_CD)
-from core import Cmd, close_btn, kb, say
+from core import Cmd, is_private, kb, nav_row, say
 from ctx import r
 from util import dur, fmt, pct
 
@@ -133,7 +133,7 @@ def page_chat():
         q("📛 Баны",
           "Владелец чата: <code>.ban @ник 10д 5ч</code> (м — минуты, ч — часы, д — дни, мес — месяцы), "
           "причина — со следующей строки. Без срока — навсегда. Снять: <code>-бан</code>. "
-          "Забаненного бот в этом чате не замечает. Владелец бота может банить во всём боте."),
+          "Забаненного бот в этом чате не замечает."),
         q("💡 Мелочи",
           "Команды можно писать с «/», «.», «!» или без префикса. Синонимы: профиль / проф, баланс, бонус, работа, "
           "передать / скинуть / отправить, топ / рейтинг.\n"
@@ -144,14 +144,14 @@ def page_chat():
 PAGES = {"1": ("🎮 Игры", page_games), "2": ("💰 Пули", page_eco), "3": ("🏆 События", page_events), "4": ("⚙️ Чат", page_chat)}
 
 
-def guide_kb(page, owner):
+def guide_kb(page, owner, private=False):
     row = [Btn(text=("● " if k == page else "") + t, callback_data=f"gd:{k}:{owner}") for k, (t, _) in PAGES.items()]
-    return kb(row[:2], row[2:], [Btn(text="🏠 Меню", callback_data=f"h:main:{owner}"), close_btn(owner)])
+    return kb(row[:2], row[2:], nav_row(owner, private))
 
 
 @r.message(Cmd("помощь", "help", "хелп", "гайд"))
 async def guide_cmd(m: Message, args: list):
-    await say(m, PAGES["1"][1](), markup=guide_kb("1", m.from_user.id))
+    await say(m, PAGES["1"][1](), markup=guide_kb("1", m.from_user.id, is_private(m.chat)))
 
 
 @r.callback_query(F.data.startswith("gd:"))
@@ -161,5 +161,5 @@ async def guide_cb(c: CallbackQuery):
         return await c.answer(NOT_YOURS, show_alert=True)
     page = page if page in PAGES else "1"
     with suppress(TelegramBadRequest):
-        await c.message.edit_text(PAGES[page][1](), reply_markup=guide_kb(page, owner))
+        await c.message.edit_text(PAGES[page][1](), reply_markup=guide_kb(page, owner, is_private(c.message.chat)))
     await c.answer()

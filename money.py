@@ -336,8 +336,8 @@ def xh_line(e, viewer, group):
     if group:
         return f"{when} · {xh_name(e['f'])} → {xh_name(e['to'])} · <b>{fmt(e['g'])}</b> 💰{fee}"
     if e["f"] == viewer:
-        return f"{when} · ➡️ {xh_name(e['to'])} · <b>−{fmt(pay)}</b> 💰{fee}"
-    return f"{when} · ⬅️ {xh_name(e['f'])} · <b>+{fmt(e['g'])}</b> 💰"
+        return f"{when} · › {xh_name(e['to'])} · <b>−{fmt(pay)}</b> 💰{fee}"
+    return f"{when} · ‹ {xh_name(e['f'])} · <b>+{fmt(e['g'])}</b> 💰"
 
 
 async def xh_text(scope, uid, chat_id, page, link=True):
@@ -360,9 +360,9 @@ async def xh_text(scope, uid, chat_id, page, link=True):
 
 
 def xh_kb(scope, page, pages, owner, private=True):
-    rows = [[Btn(text="◀️", callback_data=f"xh:{scope}:{max(1, page - 1)}:{owner}"),
+    rows = [[Btn(text="‹", callback_data=f"xh:{scope}:{max(1, page - 1)}:{owner}"),
              Btn(text=f"{page}/{pages}", callback_data=f"xh:{scope}:{page}:{owner}"),
-             Btn(text="▶️", callback_data=f"xh:{scope}:{min(pages, page + 1)}:{owner}")]]
+             Btn(text="›", callback_data=f"xh:{scope}:{min(pages, page + 1)}:{owner}")]]
     if not private:
         rows.append([Btn(text=("● " if scope == "g" else "") + "👥 Этот чат", callback_data=f"xh:g:1:{owner}"),
                      Btn(text=("● " if scope == "u" else "") + "🧑 Мои", callback_data=f"xh:u:1:{owner}")])

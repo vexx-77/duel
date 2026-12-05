@@ -156,7 +156,7 @@ def top_kb(col, owner, cid, many=False):
     rows = [[Btn(text=("● " if col == "rating" else "") + "⭐ Рейтинг", callback_data=f"top:rating:{owner}:{cid}"),
              Btn(text=("● " if col == "coins" else "") + "💰 Пули", callback_data=f"top:coins:{owner}:{cid}")]]
     if many:
-        rows.append([Btn(text="◀️ К чатам", callback_data=f"top:{col}:{owner}:0")])
+        rows.append([Btn(text="‹ К чатам", callback_data=f"top:{col}:{owner}:0")])
     rows.append([close_btn(owner)])
     return kb(*rows)
 

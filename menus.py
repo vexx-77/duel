@@ -36,7 +36,7 @@ def settings_kb(row, owner, back=False):
                    callback_data=f"s:anon:{owner}{sfx}")],
               [Btn(text=("💸 Комиссия: на получателе" if row["fee_recv"] else "💸 Комиссия: на мне"),
                    callback_data=f"s:fee:{owner}{sfx}")],
-              [Btn(text="◀️ Назад", callback_data=f"h:pm:{owner}")] if back else [close_btn(owner)])
+              [Btn(text="‹ Назад", callback_data=f"h:pm:{owner}")] if back else [close_btn(owner)])
 
 
 async def can_manage(uid, chat_id):
@@ -176,8 +176,8 @@ async def hist_text(scope, uid, chat_id, page, note=""):
 
 
 def hist_kb(scope, page, pages, owner):
-    prev = Btn(text="◀️", callback_data=f"hi:{scope}:{max(1, page - 1)}:{owner}")
-    nxt = Btn(text="▶️", callback_data=f"hi:{scope}:{min(pages, page + 1)}:{owner}")
+    prev = Btn(text="‹", callback_data=f"hi:{scope}:{max(1, page - 1)}:{owner}")
+    nxt = Btn(text="›", callback_data=f"hi:{scope}:{min(pages, page + 1)}:{owner}")
     mid = Btn(text=f"🔎 {page}/{pages}", callback_data=f"hi:go:{scope}:{owner}")
     return kb([prev, mid, nxt], [close_btn(owner)])
 
@@ -332,16 +332,19 @@ HELP = {
 def help_kb(sec, owner, private):
     def b(key, text):
         return Btn(text=("● " if sec == key else "") + text, callback_data=f"h:{key}:{owner}")
-    home = "pm" if private else "main"
     rows = [[b("duel", "🎯 Дуэль"), b("rr", "🔫 Рулетка")],
             [b("dice", "🎲 Кубик"), b("rps", "✊ КНБ")],
             [b("eco", "💰 Пули"), b("tx", "💸 Переводы")],
-            [Btn(text="🎩 Шляпы", callback_data=f"ht:m:0:{owner}"), Btn(text="📖 Гайд", callback_data=f"gd:1:{owner}")],
-            [b(home, "🏠 Меню")]]
-    if private:
+            [Btn(text="🎩 Шляпы", callback_data=f"ht:m:0:{owner}"), Btn(text="📖 Гайд", callback_data=f"gd:1:{owner}")]]
+    if not private:
+        rows.append([b("main", "🏠 Меню")])
+    else:
         rows.append([Btn(text="⚙️ Настройки", callback_data=f"s:open:{owner}:b")])
         if ctx.BOT_USERNAME:
             rows.append([Btn(text="➕ Добавить в группу", url=f"https://t.me/{ctx.BOT_USERNAME}?startgroup=true")])
+        if sec != "pm":
+            rows.append([Btn(text="‹ Назад", callback_data=f"h:pm:{owner}")])
+        return kb(*rows)
     rows.append([close_btn(owner)])
     return kb(*rows)
 

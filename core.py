@@ -169,6 +169,13 @@ def kb(*rows):
     return InlineKeyboardMarkup(inline_keyboard=[list(x) for x in rows if x])
 
 
+def nav_row(owner, private):
+    """Нижняя строка экрана: в личке «‹ Назад» в главное меню, в группе «Меню» и «Закрыть»."""
+    if private:
+        return [Btn(text="‹ Назад", callback_data=f"h:pm:{owner}")]
+    return [Btn(text="🏠 Меню", callback_data=f"h:main:{owner}"), close_btn(owner)]
+
+
 def close_btn(owner):
     return Btn(text="✕ Закрыть", callback_data=f"x:{owner}")
 
