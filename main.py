@@ -24,6 +24,7 @@ import tourney  # noqa: F401
 import dday  # noqa: F401
 import backup  # noqa: F401
 import bans  # noqa: F401
+import players  # noqa: F401
 import season
 import games  # noqa: F401
 import social  # noqa: F401
