@@ -24,7 +24,7 @@ import tourney  # noqa: F401
 import dday  # noqa: F401
 import backup  # noqa: F401
 import bans  # noqa: F401
-import players  # noqa: F401
+import stats  # noqa: F401
 import season
 import games  # noqa: F401
 import social  # noqa: F401
@@ -110,6 +110,7 @@ async def main():
         common = [
             BotCommand(command="profile", description="👤 Профиль"),
             BotCommand(command="top", description="🏆 Топ"),
+            BotCommand(command="stats", description="📊 Статистика чата"),
             BotCommand(command="history", description="📜 История игр"),
             BotCommand(command="bonus", description="🎁 Ежедневный бонус"),
             BotCommand(command="work", description="🛠 Работа"),
@@ -123,7 +124,6 @@ async def main():
             BotCommand(command="duel", description="🎯 Дуэль (ответом, можно со ставкой)"),
             BotCommand(command="roulette", description="🔫 Русская рулетка"),
             BotCommand(command="dice", description="🎲 Кубик"),
-            BotCommand(command="ttt", description="❌ Крестики-нолики"),
             BotCommand(command="rps", description="✊ Камень-ножницы-бумага"),
             *common,
         ]

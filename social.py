@@ -24,22 +24,24 @@ def wl(stats, w, l):
 SPARK = "▁▂▃▄▅▆▇█"
 
 
-def form_line(pg, uid, n=20):
+def form_line(pg, uid, n=20, chat=None, rating=None):
     deltas = []
-    for e in pg["history"][-n:]:
+    col = 1 if chat else 2
+    for e in [e for e in pg["history"] if not chat or e.get("c") == chat][-n:]:
         row = next((x for x in e.get("p", []) if x[0] == uid), None)
         if row is not None:
-            deltas.append(row[2])
+            deltas.append(row[col])
     if len(deltas) < 3:
         return None
-    series, cur = [], pg["rating"]
+    series, cur = [], pg["rating"] if rating is None else rating
     for d in reversed(deltas):
         series.append(cur)
         cur -= d
     series.reverse()
     lo, hi = min(series), max(series)
     bars = "".join(SPARK[3] if hi == lo else SPARK[round((v - lo) / (hi - lo) * 7)] for v in series)
-    return f"📈 Рейтинг: <code>{bars}</code>\n({signed(pg['rating'] - cur)} за последние {len(deltas)} игр)"
+    now = pg["rating"] if rating is None else rating
+    return f"📈 Рейтинг: <code>{bars}</code>\n({signed(now - cur)} за последние {len(deltas)} игр)"
 
 
 @r.message(Cmd("профиль", "проф", "стата", "profile", "me", args=True))
@@ -82,22 +84,21 @@ async def profile(m: Message, args: list, forced=None):
     frozen = f" · ❄️ {fmt(pg['frozen'])}" if pg["frozen"] else ""
     main_block = [pair_line("⭐ Рейтинг", f"<b>{pc['rating']}</b>", f"<b>{pg['rating']}</b>", private),
                   f"💰 Пули: <b>{fmt(pg['coins'])}</b>{frozen}",
-                  f"🔥 Серия побед: <b>{pg['streak']}</b> (рекорд {pg['best_streak']})"]
+                  f"🔥 Серия побед: <b>{pc['streak']}</b> (рекорд {pc['best_streak']})"]
     stat_block = [pair_line(label, wl(sc, w, l), wl(sg, w, l), private)
                   for label, (w, l) in (("🎯 Дуэли", STAT_COLS["duel"]), ("🔫 Рулетка", STAT_COLS["rr"]),
-                                        ("🎲 Кубик", STAT_COLS["dice"]), ("❌ Крестики-нолики", STAT_COLS["ttt"]),
-                                        ("✊ КНБ", STAT_COLS["rps"]))]
+                                        ("🎲 Кубик", STAT_COLS["dice"]), ("✊ КНБ", STAT_COLS["rps"]))]
     stat_block.append(pair_line("📊 Ставки", f"+{fmt(sc['won'])} / −{fmt(sc['lost'])}",
                                 f"+{fmt(sg['won'])} / −{fmt(sg['lost'])}", private))
     gb, cb = await ban_of(uid, None if private else m.chat.id)
     plate = ban_plate(gb, cb)
-    lines = [*plate, f"👤 {hat_tag(pg)}<b>{label}</b>{status}", f"<b>{rank(pc['rating'])}</b>{' · ' + day_flame(pg) if day_flame(pg) else ''}", DIV,
+    lines = [*plate, f"👤 {hat_tag(pg)}<b>{label}</b>{status}", f"<b>{rank(pc['rating'])}</b>{' · ' + day_flame(pc) if day_flame(pc) else ''}", DIV,
              "<blockquote>" + "\n".join(main_block) + "</blockquote>",
              "<blockquote>" + "\n".join(stat_block) + "</blockquote>",
              f"📅 В боте с <b>{fmt_dt(pg['created'])}</b> МСК ({age_text(pg['created'])})"]
     if pg["ach"]:
         lines.insert(-1, "🏅 " + " ".join(ACH[a][0] for a in pg["ach"] if a in ACH))
-    form = form_line(pg, uid)
+    form = form_line(pg, uid) if private else form_line(pg, uid, chat=m.chat.id, rating=pc['rating'])
     if form:
         lines.insert(-1, form)
     if not private:

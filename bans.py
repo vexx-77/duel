@@ -67,7 +67,7 @@ async def wipe(uid, rec):
         P = t.w(("u", uid))
         P.update(ban=rec, coins=0, rating=0, streak=0, best_streak=0, hat="", hats=[], medal=None, slot="")
         for g in gids:
-            t.w(("gu", g, uid))["rating"] = 0
+            t.w(("gu", g, uid)).update(rating=0, streak=0, best_streak=0)
 
 
 @r.message(Cmd("ban", "бан", "fban", "фбан", "-ban", "-бан", "-fban", "-фбан", args=True, long=True))

@@ -100,13 +100,21 @@ def give_ach(P, key):
     return True
 
 
-def day_hit(P):
-    """Засчитать активный день. Возвращает текст о достижении или None."""
-    ds, today = P["dstreak"], day_key()
+def day_step(ds):
+    """Новая дневная серия после активности сегодня (None — сегодня уже засчитано)."""
+    today = day_key()
     if ds.get("last") == today:
         return None
-    n = ds.get("n", 0) + 1 if ds.get("last") == day_key(1) else 1
-    P["dstreak"] = {"n": n, "last": today}
+    return {"n": ds.get("n", 0) + 1 if ds.get("last") == day_key(1) else 1, "last": today}
+
+
+def day_hit(P):
+    """Засчитать активный день. Возвращает текст о достижении или None."""
+    nd = day_step(P["dstreak"])
+    if not nd:
+        return None
+    n = nd["n"]
+    P["dstreak"] = nd
     if n >= 30 and give_ach(P, "d30"):
         pass
     if n >= 365 and give_ach(P, "d365"):
@@ -179,13 +187,13 @@ def default(kind, ids):
                 "hide_link": False, "anon": False, "frozen": 0, "fee_recv": False, "hat": "", "hats": [], "medal": None, "slot": "", "dstreak": {}, "ach": [], "q": {}, "x_day": "", "x_sum": 0, "x_to": {}, "xh": [], "ban": {}, "stats": new_stats(), "history": [],
                 "created": now}
     if kind == "gu":
-        return {"v": 2, "gid": ids[0], "id": ids[1], "rating": START_RATING, "stats": new_stats(),
-                "created": now}
+        return {"v": 2, "gid": ids[0], "id": ids[1], "rating": START_RATING, "streak": 0, "best_streak": 0,
+                "dstreak": {}, "stats": new_stats(), "created": now}
     return {"v": 2, "id": ids[0], "title": "", "history": [], "xh": [], "gone": False, "bans": {}, "act": 0.0, "pin": True, "ev": True, "last_ev": "", "created": now}
 
 
 def games_of(stats):
-    return sum(stats[k] for k in ("duel_w", "duel_l", "rr_w", "rr_l", "dice_w", "dice_l", "ttt_w", "ttt_l", "rps_w", "rps_l"))
+    return sum(stats[k] for k in ("duel_w", "duel_l", "rr_w", "rr_l", "dice_w", "dice_l", "rps_w", "rps_l"))
 
 
 def is_junk_id(uid):

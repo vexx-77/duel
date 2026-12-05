@@ -12,7 +12,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 import ctx
 from config import BOT_NAME, CANCEL_TTL, CHALLENGE_TIMEOUT, DICE_ANIM, DICE_FAIR, DIV, DUEL_AIM, DUEL_CHANCE, DUEL_DRAW_AT, DUEL_FIRST_SHOT, DUEL_LONG_AT, DUEL_MAX_AIM, DUEL_MISS, ELO_K, ELO_SCALE, FLEE_CONFIRM, GAMES, LOSS_CD, LOSS_RATIO, REFUSE_CD, NOT_YOURS, PENDING_TTL, PERSONAL_HISTORY_MAX, RESULT_TTL, RR_CHAMBERS, RR_SPINS, STAT_COLS, STREAK_BONUS_CAP, TURN_TIMEOUT, WATCH_EVERY
-from util import clean_name, day_hit, dur, esc, fmt, give_ach, left
+from util import clean_name, day_hit, day_step, dur, esc, fmt, give_ach, left
 from storage import store
 from core import Cmd, _del, ban_of, ban_plate, bg, ensure, err, is_private, kb, me, mention, parse_amount, say, schedule, th, track, unschedule
 from quests import qp
@@ -52,8 +52,8 @@ class Game:
     nudges: list = field(default_factory=list)
     solo: bool = False
     fast: bool = False
-    board: list = field(default_factory=lambda: [0] * 9)
     pick: dict = field(default_factory=dict)
+    reveal: str = ""
     score: dict = field(default_factory=dict)
     flee: dict = field(default_factory=dict)
     shown: str = ""
@@ -117,23 +117,10 @@ def rr_pull(g: Game) -> bool:
     return False
 
 
-TTT_LINES = [(0, 1, 2), (3, 4, 5), (6, 7, 8), (0, 3, 6), (1, 4, 7), (2, 5, 8), (0, 4, 8), (2, 4, 6)]
 RPS = ["🪨", "✂️", "📄"]
 RPS_NAME = ["камень", "ножницы", "бумага"]
 RPS_WINS = 2
-
-
-def ttt_mark(g: Game, u):
-    return "❌" if u == g.a else "⭕"
-
-
-def ttt_win(g: Game, u):
-    return any(all(g.board[i] == u for i in ln) for ln in TTT_LINES)
-
-
-def ttt_grid(g: Game):
-    cell = lambda v: "⬜" if not v else ttt_mark(g, v)
-    return "\n".join("".join(cell(g.board[r * 3 + c]) for c in range(3)) for r in range(3))
+REVEAL = 3
 
 
 def rps_idle(g: Game):
@@ -176,18 +163,14 @@ def game_text(g: Game):
                 f"⏱ На ответ <b>{dur(CHALLENGE_TIMEOUT)}</b>")
     if g.state == "done":
         parts = [head_line(g), DIV, *g.result]
-        if g.kind == "ttt":
-            parts.append(ttt_grid(g))
         if g.log:
             parts.append("<blockquote expandable>" + "\n".join(g.log[-30:]) + "</blockquote>")
         return "\n".join(parts)
-    ca, cb = ("❌", "⭕") if g.kind == "ttt" else ("🔴", "🔵")
-    parts = [head_line(g), DIV, player_line(g, g.a, ca), player_line(g, g.b, cb), DIV]
-    if g.kind == "ttt":
-        parts += [f"👉 <b>Ход: {g.m(g.turn)}</b> {ttt_mark(g, g.turn)}"]
+    parts = [head_line(g), DIV, player_line(g, g.a, "🔴"), player_line(g, g.b, "🔵"), DIV]
+    if g.kind == "rps" and g.reveal:
+        parts += [g.reveal]
         if g.log:
             parts.append("<blockquote>" + "\n".join(g.log[-4:]) + "</blockquote>")
-        parts.append(f"⏱ <b>{dur(TURN_TIMEOUT)}</b> на ход")
         return "\n".join(parts)
     if g.kind == "rps":
         parts += [f"✊ <b>Раунд {g.rnd + 1}</b> · до {RPS_WINS} побед", "Выбирай тайно — ничья переигрывается"]
@@ -233,11 +216,9 @@ def game_kb(g: Game):
     if g.kind == "dice":
         return None
     flee = [Btn(text="🏳 Сдаться", callback_data=f"g:flee:{g.id}")]
-    if g.kind == "ttt":
-        rows = [[Btn(text=("⬜" if not g.board[r * 3 + c] else ttt_mark(g, g.board[r * 3 + c])),
-                     callback_data=f"g:c{r * 3 + c}:{g.id}") for c in range(3)] for r in range(3)]
-        return kb(*rows, flee)
     if g.kind == "rps":
+        if g.reveal:
+            return None
         return kb([Btn(text=f"{RPS[i]} {RPS_NAME[i].capitalize()}", callback_data=f"g:r{i}:{g.id}") for i in range(3)], flee)
     spin_row = [Btn(text="🔄 Крутануть барабан", callback_data=f"g:spin:{g.id}")] \
         if g.spins.get(g.turn, 0) else []
@@ -500,6 +481,11 @@ async def finish(g: Game, w, l, why):
         Wg["streak"] = st
         Wg["best_streak"] = max(Wg["best_streak"], st)
         Lg["streak"] = 0
+        Wc["streak"] += 1
+        Wc["best_streak"] = max(Wc["best_streak"], Wc["streak"])
+        Lc["streak"] = 0
+        if nd := day_step(Wc["dstreak"]):
+            Wc["dstreak"] = nd
         ach_txt = day_hit(Wg)
         give_ach(Wg, "first")
         if st >= 10:
@@ -678,35 +664,12 @@ class FakeCb:
         pass
 
 
-def ttt_bot_move(g: Game):
-    me_, en = ctx.BOT_ID, g.a
-    free = [i for i in range(9) if not g.board[i]]
-    def finds(who):
-        for i in free:
-            g.board[i] = who
-            hit = ttt_win(g, who)
-            g.board[i] = 0
-            if hit:
-                return i
-    if random.random() < 0.15:
-        return random.choice(free)
-    for who in (me_, en):
-        if (i := finds(who)) is not None:
-            return i
-    for grp in ([4], [0, 2, 6, 8], [1, 3, 5, 7]):
-        opts = [i for i in grp if i in free]
-        if opts:
-            return random.choice(opts)
-
-
 async def bot_turn(g: Game, ver):
     await asyncio.sleep(random.uniform(1.5, 3))
     async with g.lock:
         if g.ver != ver or g.state != "fight" or g.turn != ctx.BOT_ID:
             return
         c = FakeCb()
-        if g.kind == "ttt":
-            return await on_ttt(c, g, f"c{ttt_bot_move(g)}", ctx.BOT_ID)
         if g.kind == "duel":
             if g.aim.get(ctx.BOT_ID, 0) < DUEL_MAX_AIM and random.random() < 0.4:
                 return await on_duel(c, g, "aim", ctx.BOT_ID)
@@ -725,10 +688,7 @@ async def bot_turn(g: Game, ver):
 
 
 def kind_start(g: Game):
-    if g.kind == "ttt":
-        g.board = [0] * 9
-        g.log.append(f"🪙 Жребий: первым ходит {g.m(g.turn)} {ttt_mark(g, g.turn)}")
-    elif g.kind == "rps":
+    if g.kind == "rps":
         g.pick, g.score, g.turn = {}, {g.a: 0, g.b: 0}, g.a
         g.log.append(f"✊ Игра до {RPS_WINS} побед, выбирайте тайно")
 
@@ -742,7 +702,7 @@ def solo_init(g: Game):
         g.log.append(f"🪙 Жребий: револьвер у {g.m(g.turn)}")
     elif g.kind == "dice":
         g.log.append("🎲 Бросаем по очереди, у кого больше — тот и победил")
-    elif g.kind in ("ttt", "rps"):
+    elif g.kind == "rps":
         kind_start(g)
     else:
         g.log.append(f"🪙 Жребий: первым стреляет {g.m(g.turn)}")
@@ -868,7 +828,7 @@ async def challenge(m: Message, args: list, kind: str, forced=None):
     if is_private(m.chat) and not solo:
         return await say(m, f"🎮 <b>Игры с людьми работают только в группах</b>\n{DIV}\n"
                             "Добавь меня в чат с друзьями — или сыграй со мной: "
-                            f"<code>{ {'duel': 'дуэль', 'rr': 'рулетка', 'dice': 'кубик', 'ttt': 'крестики', 'rps': 'кнб'}[kind] } соло</code>",
+                            f"<code>{ {'duel': 'дуэль', 'rr': 'рулетка', 'dice': 'кубик', 'rps': 'кнб'}[kind] } соло</code>",
                          markup=add_to_group_kb())
     u = m.from_user
     if solo:
@@ -933,11 +893,6 @@ async def rr_cmd(m: Message, args: list):
 @r.message(Cmd("кубик", "кубики", "кубы", "кости", "dice", "куб", "кк", args=True))
 async def dice_cmd(m: Message, args: list):
     await challenge(m, args, "dice")
-
-
-@r.message(Cmd("крестики", "крестики-нолики", "нолики", "ттт", "ttt", "xo", args=True))
-async def ttt_cmd(m: Message, args: list):
-    await challenge(m, args, "ttt")
 
 
 @r.message(Cmd("кнб", "камень-ножницы-бумага", "камень", "rps", args=True))
@@ -1005,8 +960,6 @@ async def game_cb(c: CallbackQuery):
                 return await on_rps(c, g, act, c.from_user.id)
             if c.from_user.id != g.turn:
                 return await c.answer("Сейчас ход соперника", show_alert=True)
-            if g.kind == "ttt":
-                return await on_ttt(c, g, act, c.from_user.id)
             if g.kind == "duel":
                 return await on_duel(c, g, act, c.from_user.id)
             if g.kind == "rr":
@@ -1070,34 +1023,13 @@ async def on_wait(c: CallbackQuery, g: Game, act, user):
         await redraw(g)
         bg(dice_flow(g))
         return await c.answer("Бросаем!")
-    elif g.kind in ("ttt", "rps"):
+    elif g.kind == "rps":
         kind_start(g)
     else:
         g.log.append(f"🪙 Жребий: первым стреляет {g.m(g.turn)}")
     arm(g)
     await redraw(g)
     await c.answer("Поехали!")
-
-
-async def on_ttt(c: CallbackQuery, g: Game, act, u):
-    if not (act.startswith("c") and act[1:].isdigit() and int(act[1:]) < 9):
-        return await c.answer()
-    i, en = int(act[1:]), g.other(u)
-    if g.board[i]:
-        return await c.answer("Клетка занята", show_alert=True)
-    g.board[i] = u
-    g.rnd += 1
-    g.log.append(f"{ttt_mark(g, u)} {g.m(u)} ходит в клетку {i + 1}")
-    if ttt_win(g, u):
-        await c.answer("Победа!")
-        return await finish(g, u, en, f"🏆 {g.m(u)} выстраивает линию из {ttt_mark(g, u)}!")
-    if all(g.board):
-        await c.answer("Ничья")
-        return await draw_by_rule(g, "Поле заполнено, линии нет.")
-    g.turn = en
-    arm(g)
-    await redraw(g)
-    await c.answer()
 
 
 async def on_rps(c: CallbackQuery, g: Game, act, u):
@@ -1118,18 +1050,25 @@ async def on_rps(c: CallbackQuery, g: Game, act, u):
     g.pick = {}
     g.rnd += 1
     line = f"Раунд {g.rnd}: {RPS[pa]} против {RPS[pb]}"
+    w = None
     if pa == pb:
         g.log.append(f"{line} — 🤝 ничья, переигрываем")
+        verdict = "🤝 <b>Ничья</b> — переигрываем раунд"
     else:
         w = g.a if (pb - pa) % 3 == 1 else g.b
         g.score[w] += 1
         g.log.append(f"{line} — очко {g.m(w)}")
-        if g.score[w] >= RPS_WINS:
-            await c.answer("Игра окончена")
-            sc = f"{g.score[g.a]}:{g.score[g.b]}"
-            return await finish(g, w, g.other(w), f"🏆 {g.m(w)} выигрывает со счётом <b>{sc}</b>")
+        verdict = f"🏆 Очко: {g.m(w)}"
+    await c.answer("Выбор сделан")
+    g.ver += 1  # на время показа таймеры не тикают
+    g.reveal = (f"👀 <b>Раунд {g.rnd}</b>\n{RPS[pa]} {g.m(g.a)}\n{RPS[pb]} {g.m(g.b)}\n{verdict}")
+    await redraw(g)
+    await asyncio.sleep(REVEAL)
+    g.reveal = ""
+    if w is not None and g.score[w] >= RPS_WINS:
+        sc = f"{g.score[g.a]}:{g.score[g.b]}"
+        return await finish(g, w, g.other(w), f"🏆 {g.m(w)} выигрывает со счётом <b>{sc}</b>")
     g.turn = g.a
-    await c.answer("Раунд сыгран")
     arm(g)
     await redraw(g)
 
@@ -1196,5 +1135,5 @@ async def on_rr(c: CallbackQuery, g: Game, act, u):
     await c.answer("Щёлк. Пронесло.")
 
 
-for _k in ("duel", "rr", "dice", "ttt", "rps"):
+for _k in ("duel", "rr", "dice", "rps"):
     PICK_HANDLERS[_k] = (lambda m, a, f, k=_k: challenge(m, a, k, f))
