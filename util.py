@@ -189,7 +189,7 @@ def default(kind, ids):
     if kind == "gu":
         return {"v": 2, "gid": ids[0], "id": ids[1], "rating": START_RATING, "streak": 0, "best_streak": 0,
                 "dstreak": {}, "stats": new_stats(), "created": now}
-    return {"v": 2, "id": ids[0], "title": "", "history": [], "xh": [], "gone": False, "bans": {}, "act": 0.0, "pin": True, "ev": True, "last_ev": "", "created": now}
+    return {"v": 2, "id": ids[0], "title": "", "history": [], "xh": [], "gone": False, "gone_t": 0.0, "bans": {}, "act": 0.0, "pin": True, "ev": True, "last_ev": "", "created": now}
 
 
 def games_of(stats):

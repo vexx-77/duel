@@ -24,6 +24,8 @@ import tourney  # noqa: F401
 import dday  # noqa: F401
 import backup  # noqa: F401
 import bans  # noqa: F401
+import usage
+import guide  # noqa: F401
 import stats  # noqa: F401
 import season
 import games  # noqa: F401
@@ -107,27 +109,30 @@ async def main():
         _me = await bot.get_me()
         ctx.BOT_USERNAME = _me.username or ""
         ctx.BOT_ID = _me.id
+        menu = BotCommand(command="menu", description="🏠 Меню")
         common = [
             BotCommand(command="profile", description="👤 Профиль"),
-            BotCommand(command="top", description="🏆 Топ"),
-            BotCommand(command="stats", description="📊 Статистика чата"),
-            BotCommand(command="history", description="📜 История игр"),
+            BotCommand(command="balance", description="💰 Баланс"),
             BotCommand(command="bonus", description="🎁 Ежедневный бонус"),
             BotCommand(command="work", description="🛠 Работа"),
-            BotCommand(command="balance", description="💰 Баланс"),
+            BotCommand(command="quests", description="📋 Задания"),
+            BotCommand(command="top", description="🏆 Топ"),
             BotCommand(command="hats", description="🎩 Шляпы"),
             BotCommand(command="give", description="💸 Передать пули"),
+            BotCommand(command="history", description="📜 История игр"),
             BotCommand(command="transfers", description="🧾 История переводов"),
-            BotCommand(command="help", description="📖 Меню и правила"),
+            BotCommand(command="help", description="📖 Гайд по боту"),
+            BotCommand(command="stats", description="📊 Статистика чата"),
         ]
         group = [
+            menu,
             BotCommand(command="duel", description="🎯 Дуэль (ответом, можно со ставкой)"),
             BotCommand(command="roulette", description="🔫 Русская рулетка"),
             BotCommand(command="dice", description="🎲 Кубик"),
             BotCommand(command="rps", description="✊ Камень-ножницы-бумага"),
             *common,
         ]
-        private = [*common, BotCommand(command="settings", description="⚙️ Настройки топа")]
+        private = [menu, *common, BotCommand(command="settings", description="⚙️ Настройки топа")]
         for scope, cmds in ((BotCommandScopeAllGroupChats(), group), (BotCommandScopeAllPrivateChats(), private)):
             try:
                 await bot.set_my_commands(cmds, scope=scope)
@@ -144,6 +149,7 @@ async def main():
             await bot.set_my_default_administrator_rights(ChatAdministratorRights(**flags))
         await bot.delete_webhook(drop_pending_updates=True)
         bg(watcher())
+        bg(usage.loop())
         bg(season.loop())
         bg(events.loop())
         bg(tourney.loop())

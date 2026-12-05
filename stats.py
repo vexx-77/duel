@@ -10,6 +10,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton as Btn, Message
 from config import ADMIN_IDS, DATA_DIR, DIV, GAMES, GROUPS_DIR, NOT_YOURS, USERS_DIR
 from core import Cmd, close_btn, is_private, kb, public_name, say
 from ctx import r
+import usage
 from social import user_chats
 from storage import store
 from util import esc, fmt, fmt_dt, is_junk_id
@@ -103,7 +104,7 @@ def scan_bot():
             act[k] += last >= now - k
         if games:
             top_players.append((games, uid))
-    gcount, gone, g1, g7, profiles = 0, 0, 0, 0, 0
+    gcount, gone, g1, g7, profiles, afk, hidden = 0, 0, 0, 0, 0, 0, 0
     kinds, total, t1, t7, bets, draws = Counter(), 0, 0, 0, 0, 0
     tops = []
     for fn in os.listdir(GROUPS_DIR):
@@ -115,10 +116,15 @@ def scan_bot():
                 g = json.load(f)
         except (OSError, ValueError):
             continue
-        gcount += 1
-        gone += bool(g.get("gone"))
         hist = g.get("history") or []
         ts = [e.get("t", 0) for e in hist]
+        last = max([g.get("act") or 0, *ts[-1:]])
+        if g.get("gone") and now - (g.get("gone_t") or last) > 3 * D:
+            hidden += 1  # бота удалили больше 3 дней назад — в статистику не входит (база остаётся)
+            continue
+        gcount += 1
+        gone += bool(g.get("gone"))
+        afk += (not g.get("gone")) and now - last > 7 * D
         a1, a7 = periods(ts, now)
         g1 += a1 > 0
         g7 += a7 > 0
@@ -132,10 +138,11 @@ def scan_bot():
         d = os.path.join(DATA_DIR, f"group_{gid}")
         n = len([x for x in os.listdir(d) if x.startswith("user_")]) if os.path.isdir(d) else 0
         profiles += n
-        tops.append((len(hist), n, g.get("title") or f"Чат {gid}", bool(g.get("gone"))))
+        if not g.get("gone") and now - last <= 7 * D:
+            tops.append((len(hist), n, g.get("title") or f"Чат {gid}", False))
     tops.sort(key=lambda x: -x[0])
     top_players.sort(reverse=True)
-    return dict(u=u, act=act, coins=coins, g=(gcount, gone, g1, g7, profiles), games=(total, t1, t7, bets, draws),
+    return dict(u=u, act=act, coins=coins, g=(gcount, gone, g1, g7, profiles, afk, hidden), games=(total, t1, t7, bets, draws),
                 kinds=kinds, tops=tops[:5], players=top_players[:5])
 
 
@@ -144,7 +151,7 @@ async def bot_text():
         CACHE["v"], CACHE["t"] = await asyncio.to_thread(scan_bot), time.time()
     s = CACHE["v"]
     u, a = s["u"], s["act"]
-    gc, gone, g1, g7, prof = s["g"]
+    gc, gone, g1, g7, prof, afk, hidden = s["g"]
     total, t1, t7, bets, draws = s["games"]
     tg = [f"{MED[n] if n < 3 else '▫️'} {esc(t)} — <b>{c}</b> игр · игроков: {p}" + (" · ушёл" if off else "")
           for n, (c, p, t, off) in enumerate(s["tops"])]
@@ -161,24 +168,36 @@ async def bot_text():
             f"В бане бота: <b>{u['ban']}</b>\n"
             f"💰 Пуль в обороте: <b>{fmt(s['coins'])}</b></blockquote>\n"
             f"<blockquote>💬 <b>Группы</b>\n"
-            f"В базе: <b>{gc}</b>\n"
-            f"Бот в чате: <b>{gc - gone}</b> · ушёл: <b>{gone}</b>\n"
-            f"С играми за сутки: <b>{g1}</b> · за неделю: <b>{g7}</b>\n"
-            f"Профилей в группах: <b>{prof}</b></blockquote>\n"
+            f"Бот в чате: <b>{gc - gone}</b>\n"
+            f"├ живые: <b>{gc - gone - afk}</b> · 😴 афк (7+ дней тишины): <b>{afk}</b>\n"
+            f"└ с играми за сутки: <b>{g1}</b> · за неделю: <b>{g7}</b>\n"
+            f"Недавно удалили бота (до 3 дней): <b>{gone}</b>\n"
+            f"Профилей в группах: <b>{prof}</b>\n"
+            f"<i>Скрыто давно удалённых: {hidden} (в базе остаются)</i></blockquote>\n"
             f"<blockquote>🎮 <b>Игры</b>\n"
             f"Всего: <b>{total}</b> · за сутки: <b>{t1}</b> · за неделю: <b>{t7}</b>\n"
             f"{kinds_line(s['kinds'])}\n"
             f"🤝 Ничьих: <b>{draws}</b> · 💰 со ставкой: <b>{bets}</b></blockquote>\n"
-            + ("🏆 <b>Топ групп по играм:</b>\n" + "\n".join(tg) + "\n" if tg else "")
+            + ("🏆 <b>Топ живых групп по играм:</b>\n" + "\n".join(tg) + "\n" if tg else "")
             + ("🔥 <b>Больше всех игр:</b>\n" + "\n".join(pl) if pl else ""))
 
 
-def tabs(owner, admin, bot_tab, many):
+def cmd_text():
+    today, week = usage.window(1), usage.window(7)
+    rows = sorted(usage.TOTAL.items(), key=lambda x: -x[1])[:25]
+    body = [f"<code>{c}</code> — сегодня <b>{today.get(c, 0)}</b> · 7 дн <b>{week.get(c, 0)}</b> · всего <b>{n}</b>"
+            for c, n in rows] or ["<i>пока пусто</i>"]
+    return (f"📈 <b>ИСПОЛЬЗОВАНИЕ КОМАНД</b>\n{DIV}\nСинонимы считаются вместе, без учёта уникальности.\n"
+            f"<blockquote expandable>" + "\n".join(body) + "</blockquote>")
+
+
+def tabs(owner, admin, bot_tab, many, cmd_tab=False):
     rows = []
     if admin:
-        rows.append([Btn(text=("● " if bot_tab else "") + "🤖 Весь бот", callback_data=f"st:{owner}:bot"),
-                     Btn(text=("" if bot_tab else "● ") + "💬 Чаты", callback_data=f"st:{owner}:0")])
-    if many and not bot_tab:
+        rows.append([Btn(text=("● " if bot_tab else "") + "🤖 Бот", callback_data=f"st:{owner}:bot"),
+                     Btn(text=("● " if not bot_tab and not cmd_tab else "") + "💬 Чаты", callback_data=f"st:{owner}:0"),
+                     Btn(text=("● " if cmd_tab else "") + "📈 Команды", callback_data=f"st:{owner}:cmd")])
+    if many and not bot_tab and not cmd_tab:
         rows.append([Btn(text="◀️ К чатам", callback_data=f"st:{owner}:0")])
     rows.append([close_btn(owner)])
     return kb(*rows)
@@ -189,11 +208,14 @@ async def render(uid, target):
     chats = await user_chats(uid)
     if target == "bot" and admin:
         return await bot_text(), tabs(uid, admin, True, False)
+    if target == "cmd" and admin:
+        return cmd_text(), tabs(uid, admin, False, False, True)
     if not chats:
         return "📊 Ты пока не играл ни в одном чате — статистика появится после первой игры в группе.", tabs(uid, admin, False, False)
     if target in ("0", "") and len(chats) > 1:
         rows = [[Btn(text=t[:32], callback_data=f"st:{uid}:{gid}")] for gid, t in chats]
-        head = [[Btn(text="🤖 Весь бот", callback_data=f"st:{uid}:bot"), Btn(text="● 💬 Чаты", callback_data=f"st:{uid}:0")]] if admin else []
+        head = [[Btn(text="🤖 Бот", callback_data=f"st:{uid}:bot"), Btn(text="● 💬 Чаты", callback_data=f"st:{uid}:0"),
+                 Btn(text="📈 Команды", callback_data=f"st:{uid}:cmd")]] if admin else []
         return "📊 <b>СТАТИСТИКА</b>\nВыбери чат:", kb(*head, *rows, [close_btn(uid)])
     gid = chats[0][0] if target in ("0", "") or not target.lstrip("-").isdigit() else int(target)
     if gid not in [c[0] for c in chats]:

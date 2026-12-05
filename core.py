@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import time
+import usage
 from datetime import datetime
 from aiogram import BaseMiddleware
 from aiogram.filters import Filter
@@ -224,6 +225,7 @@ def split_cmd(text):
 class Cmd(Filter):
     def __init__(self, *names, args=False, args_for=(), long=False):
         self.names = set(names)
+        self.main = names[0]
         if long:
             LONG_OK.update(names)
         ALL_CMDS.update(names)
@@ -240,6 +242,7 @@ class Cmd(Filter):
             return False
         _last_cmd[m.from_user.id] = now
         evt("cmd", u=U(m.from_user), chat=C(m.chat), text=m.text[:200])
+        usage.hit(self.main)
         return {"args": rest}
 
 
@@ -402,7 +405,7 @@ async def on_my_member(e: ChatMemberUpdated):
     inside = e.new_chat_member.status in ("member", "administrator", "restricted")
     async with store.tx(("g", e.chat.id)) as t:
         if t.r(("g", e.chat.id))["gone"] == inside:
-            t.w(("g", e.chat.id))["gone"] = not inside
+            t.w(("g", e.chat.id)).update(gone=not inside, gone_t=0.0 if inside else time.time())
         if e.chat.title and t.r(("g", e.chat.id))["title"] != e.chat.title:
             t.w(("g", e.chat.id))["title"] = e.chat.title
     if not inside:
