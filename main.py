@@ -21,7 +21,6 @@ import quests  # noqa: F401
 import events
 from units import Units
 import hats  # noqa: F401
-import lucky  # noqa: F401
 import tourney  # noqa: F401
 import dday  # noqa: F401
 import backup  # noqa: F401
@@ -124,8 +123,6 @@ async def main():
             BotCommand(command="quests", description="📋 Задания"),
             BotCommand(command="top", description="🏆 Топ"),
             BotCommand(command="hats", description="🎩 Шляпы"),
-            BotCommand(command="wheel", description="🎡 Колесо удачи"),
-            BotCommand(command="cases", description="📦 Кейсы со шляпами"),
             BotCommand(command="give", description="💸 Передать пули"),
             BotCommand(command="history", description="📜 История игр"),
             BotCommand(command="transfers", description="🧾 История переводов"),

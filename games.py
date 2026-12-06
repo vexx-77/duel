@@ -12,7 +12,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 import ctx
 from config import BOT_NAME, CANCEL_TTL, CHALLENGE_TIMEOUT, DICE_ANIM, DICE_FAIR, DICE_TIMEOUT, DIV, DUEL_AIM, DUEL_CHANCE, DUEL_DRAW_AT, DUEL_FIRST_SHOT, DUEL_LONG_AT, DUEL_MAX_AIM, DUEL_MISS, ELO_K, ELO_SCALE, FLEE_CONFIRM, GAMES, LOSS_CD, LOSS_RATIO, REFUSE_CD, NOT_YOURS, PENDING_TTL, PERSONAL_HISTORY_MAX, RESULT_TTL, RR_CHAMBERS, RR_SPINS, STAT_COLS, STREAK_BONUS_CAP, TURN_TIMEOUT, WATCH_EVERY
-from util import boost_mult, clean_name, day_hit, day_step, dur, esc, fmt, give_ach, left, shield_on
+from util import clean_name, day_hit, day_step, dur, esc, fmt, give_ach, left
 from storage import store
 from core import Cmd, _del, ban_of, ban_plate, bg, ensure, err, is_private, kb, me, mention, parse_amount, say, schedule, th, track, unschedule
 from quests import qp
@@ -473,10 +473,6 @@ async def finish(g: Game, w, l, why):
         gain_g, gain_c = elo(Wg["rating"], Lg["rating"]), elo(Wc["rating"], Lc["rating"])
         loss_g = min(Lg["rating"], max(1, round(gain_g * LOSS_RATIO)))
         loss_c = min(Lc["rating"], max(1, round(gain_c * LOSS_RATIO)))
-        if (bm := boost_mult(Wg)) > 1:
-            gain_g, gain_c = round(gain_g * bm), round(gain_c * bm)
-        if shield_on(Lg):
-            loss_g = loss_c = 0
         Wg["rating"] += gain_g
         Lg["rating"] -= loss_g
         Wc["rating"] += gain_c

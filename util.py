@@ -184,7 +184,7 @@ def default(kind, ids):
     if kind == "u":
         return {"v": 2, "id": ids[0], "name": "?", "uname": "", "unames": [], "coins": START_COINS,
                 "rating": START_RATING, "streak": 0, "best_streak": 0, "last_daily": 0.0, "last_work": 0.0,
-                "hide_link": False, "anon": False, "frozen": 0, "fee_recv": False, "hat": "", "hats": [], "medal": None, "slot": "", "dstreak": {}, "ach": [], "q": {}, "x_day": "", "x_sum": 0, "x_to": {}, "xh": [], "ban": {}, "wheel_day": "", "boost": {}, "coupon": {}, "shield": 0.0, "stats": new_stats(), "history": [],
+                "hide_link": False, "anon": False, "frozen": 0, "fee_recv": False, "hat": "", "hats": [], "medal": None, "slot": "", "dstreak": {}, "ach": [], "q": {}, "x_day": "", "x_sum": 0, "x_to": {}, "xh": [], "ban": {}, "stats": new_stats(), "history": [],
                 "created": now}
     if kind == "gu":
         return {"v": 2, "gid": ids[0], "id": ids[1], "rating": START_RATING, "streak": 0, "best_streak": 0,
@@ -194,20 +194,6 @@ def default(kind, ids):
 
 def games_of(stats):
     return sum(stats[k] for k in ("duel_w", "duel_l", "rr_w", "rr_l", "dice_w", "dice_l", "rps_w", "rps_l"))
-
-
-def boost_mult(row):
-    b = row.get("boost") or {}
-    return float(b["m"]) if b.get("until", 0) > time.time() and b.get("m") else 1.0
-
-
-def shield_on(row):
-    return row.get("shield", 0.0) > time.time()
-
-
-def coupon_pct(row):
-    c = row.get("coupon") or {}
-    return int(c["pct"]) if c.get("until", 0) > time.time() and c.get("pct") else 0
 
 
 def is_junk_id(uid):
@@ -256,7 +242,7 @@ def normalize(kind, data, ids):
         elif k in ("ban", "bans"):
             if isinstance(v, dict):
                 base[k] = v
-        elif k in ("medal", "dstreak", "boost", "coupon"):
+        elif k in ("medal", "dstreak"):
             if isinstance(v, dict):
                 base[k] = v
         elif k == "unames":
