@@ -1,4 +1,5 @@
 import asyncio
+import signal
 import logging
 import time
 from aiogram import Bot, Dispatcher, F
@@ -83,6 +84,8 @@ async def cancel_all(text):
 async def shutdown():
     with suppress(Exception):
         await asyncio.wait_for(cancel_all("🛑 Бот выключен, игра отменена, ставки возвращены."), 20)
+    with suppress(Exception):
+        usage.flush()
     evt("stop")
     for t in list(_tasks):
         t.cancel()
@@ -93,6 +96,8 @@ async def shutdown():
 
 
 async def main():
+    with suppress(Exception):  # SIGTERM хостинга — штатная остановка с сохранением данных
+        asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, asyncio.current_task().cancel)
     logging.basicConfig(level=logging.ERROR, format="%(asctime)s %(levelname)s %(message)s")
     if not TOKEN:
         raise SystemExit("Заполни token в .env")
@@ -166,6 +171,6 @@ async def main():
 if __name__ == "__main__":
     try:
         asyncio.run(main())
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, asyncio.CancelledError):
         pass
     print("Бот остановлен.")

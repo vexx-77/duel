@@ -52,7 +52,7 @@ def window(days):
 async def loop():
     load()
     while True:
-        await asyncio.sleep(60)
+        await asyncio.sleep(20)
         try:
             await asyncio.to_thread(flush)
         except Exception:
