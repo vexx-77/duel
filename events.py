@@ -92,6 +92,39 @@ async def chats():
     return out
 
 
+MARKS = ("ЗОЛОТЫЕ ПОЛЧАСА", "РАСПРОДАЖА ШЛЯП")
+
+
+async def sweep():
+    """Открепить просроченные закрепы событий, не завися от сохранённого состояния (перезапуск, потеря файла):
+    смотрим, что закреплено в чате сейчас, и снимаем своё сообщение-событие старше получаса."""
+    from ctx import bot
+    now = time.time()
+    for dn in os.listdir(DATA_DIR):
+        if not (dn.startswith("group_") and dn[6:].lstrip("-").isdigit()):
+            continue
+        gid = int(dn[6:])
+        g = await store.read(("g", gid))
+        if g["gone"] or now - max(g["act"], ACT.get(gid, 0)) > 3 * 86400:
+            continue
+        for _ in range(3):
+            try:
+                pm = (await bot.get_chat(gid)).pinned_message
+            except Exception:
+                break
+            txt = (pm.text or "") if pm else ""
+            if not (pm and pm.from_user and pm.from_user.id == bot.id and any(k in txt for k in MARKS)
+                    and now - pm.date.timestamp() > LEN + 120):
+                break
+            try:
+                await bot.unpin_chat_message(gid, pm.message_id)
+                logging.info("Событие: открепил просроченное сообщение в %s", gid)
+            except Exception as e:
+                logging.warning("Событие: не открепил просроченное в %s: %s", gid, e)
+                break
+        await asyncio.sleep(0.15)
+
+
 async def start(st):
     from ctx import bot
     apply(st)
@@ -132,8 +165,12 @@ async def stop(st):
 
 
 async def loop():
+    last_sweep = 0.0
     while True:
         try:
+            if time.time() - last_sweep > 300:
+                last_sweep = time.time()
+                await sweep()
             st, now = load(), time.time()
             today = datetime.now(MSK).strftime("%Y%m%d")
             if st.get("day") != today:
