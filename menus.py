@@ -90,6 +90,10 @@ async def gs_cb(c: CallbackQuery):
 
 async def open_settings(m: Message):
     if not is_private(m.chat):
+        if not await can_manage(m.from_user.id, m.chat.id):
+            url = f"https://t.me/{ctx.BOT_USERNAME}?start=settings" if ctx.BOT_USERNAME else None
+            return await say(m, "⚙️ Настройки группы меняет владелец чата. Свои настройки — в личке со мной.",
+                             markup=kb([Btn(text="⚙️ Личные настройки", url=url)]) if url else None)
         g = await store.read(("g", m.chat.id))
         return await say(m, gs_text(g), markup=gs_kb(g, m.chat.id, m.from_user.id))
     row = await store.read(("u", m.from_user.id))
