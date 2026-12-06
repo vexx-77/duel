@@ -28,6 +28,16 @@ def _del_time():
 DEL_TIME = _del_time()
 
 
+def _dice_timeout():
+    try:
+        return max(3.0, float(str(os.getenv("dice_timeout") or "").strip().replace(",", ".")))
+    except ValueError:
+        return 10.0
+
+
+DICE_TIMEOUT = _dice_timeout()  # сек: сколько ждём ответ Telegram на бросок кубика
+
+
 def cap(sec):
     return min(sec, DEL_TIME) if DEL_TIME else 0
 
