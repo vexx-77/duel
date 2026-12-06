@@ -222,8 +222,8 @@ def split_cmd(text):
     if w[0] in "/!.":
         w = w[1:]
     w, _, to = w.partition("@")
-    if to and ctx.BOT_USERNAME and to.lower() != ctx.BOT_USERNAME.lower():
-        return None, []  # команда адресована другому боту
+    if to and to.lower() != (ctx.BOT_USERNAME or "").lower():
+        return None, []  # после @ должен быть юзернейм этого бота, иначе команда чужая
     n = 1
     if len(parts) > 1 and f"{w} {parts[1].lower()}" in ALL_CMDS:
         w = f"{w} {parts[1].lower()}"
