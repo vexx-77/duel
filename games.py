@@ -611,6 +611,9 @@ def loss_wait(uid):
     return LOSS_CD - (time.time() - LAST_LOSS.get(uid, 0))
 
 
+DICE_TIMEOUT = 10  # сек: столько ждём ответ Telegram на бросок кубика
+
+
 async def dice_flow(g: Game):
     try:
         while True:
@@ -618,9 +621,13 @@ async def dice_flow(g: Game):
             for u in (g.a, g.b):
                 if g.state != "fight":
                     return
-                s = await bot.send_dice(g.chat, emoji="🎲", message_thread_id=g.thread,
-                                    reply_parameters=ReplyParameters(message_id=g.msg,
-                                                                     allow_sending_without_reply=True))
+                s = await asyncio.wait_for(
+                    bot.send_dice(g.chat, emoji="🎲", message_thread_id=g.thread,
+                                  reply_parameters=ReplyParameters(message_id=g.msg,
+                                                                   allow_sending_without_reply=True)),
+                    DICE_TIMEOUT)
+                if s.dice is None:
+                    raise RuntimeError("Telegram вернул сообщение без кубика")
                 msgs.append(s.message_id)
                 g.dice_msgs.append(s.message_id)
                 await asyncio.sleep(0.3 if g.fast else DICE_ANIM)
@@ -644,10 +651,11 @@ async def dice_flow(g: Game):
             w = g.a if vals[g.a] > vals[g.b] else g.b
             await finish(g, w, g.other(w), f"🏁 Итог: {vals[w]} против {vals[g.other(w)]}")
     except Exception as e:
-        logging.error("Кубик сломался: %s", e)
+        logging.error("Кубик сломался (%s): %s", type(e).__name__, e)
         async with g.lock:
             if g.state == "fight":
-                await close_simple(g, "⚠️ Telegram не дал бросить кубик. Игра отменена, ставки возвращены.")
+                await draw_by_rule(g, "⚠️ Техническая ничья: Telegram не вернул результат кубика за "
+                                      f"{DICE_TIMEOUT} сек.")
 
 
 def add_to_group_kb():
