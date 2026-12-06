@@ -96,6 +96,8 @@ async def start(st):
     from ctx import bot
     apply(st)
     st["msgs"] = {}
+    st["started"] = True
+    save(st)
     for gid, pin in await chats():
         try:
             s = await bot.send_message(gid, text(st))
@@ -103,9 +105,12 @@ async def start(st):
             continue
         st["msgs"][str(gid)] = [s.message_id, False]
         if pin:
-            with suppress(Exception):
+            try:
                 await bot.pin_chat_message(gid, s.message_id, disable_notification=False)
                 st["msgs"][str(gid)][1] = True
+            except Exception as e:
+                logging.warning("Событие: не закрепил в %s: %s", gid, e)
+        save(st)
     st["started"] = True
     save(st)
     evt("event", kind=st["kind"], chats=len(st["msgs"]))
@@ -115,8 +120,10 @@ async def stop(st):
     from ctx import bot
     for gid, (mid, pinned) in st.get("msgs", {}).items():
         if pinned:
-            with suppress(Exception):
+            try:
                 await bot.unpin_chat_message(int(gid), mid)
+            except Exception as e:
+                logging.warning("Событие: не открепил в %s: %s", gid, e)
         with suppress(Exception):
             await bot.send_message(int(gid), "⌛ Событие закончилось. Следующее — в случайное время завтра.",
                                    reply_to_message_id=mid)
@@ -130,6 +137,8 @@ async def loop():
             st, now = load(), time.time()
             today = datetime.now(MSK).strftime("%Y%m%d")
             if st.get("day") != today:
+                if st.get("started") and not st.get("done"):
+                    await stop(st)
                 d = datetime.now(MSK).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
                 at = d + random.uniform(FROM_H, TO_H) * 3600
                 if at < now:
