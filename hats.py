@@ -5,8 +5,9 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton as Btn, Message
 from contextlib import suppress
 import ctx
 from config import DIV, SLOT_PRICE
+from lucky_cfg import COUPON_CAP
 from events import discount
-from util import clean_name, esc, fmt, hat_tag, is_junk_id, season_name, season_now
+from util import coupon_pct, clean_name, esc, fmt, hat_tag, is_junk_id, season_name, season_now
 from storage import store
 from core import Cmd, close_btn, ensure, nav_row, err, is_private, kb, say
 from pick import lookup_arg
@@ -20,6 +21,14 @@ HATS = [("🧢", 300), ("🎀", 400), ("👒", 500), ("🎩", 600), ("🎧", 700
         ("🦅", 22000), ("⚡", 26000), ("👑", 30000), ("🌠", 38000), ("🏆", 48000), ("🌌", 60000)]
 SPECIAL = ["🐉"]
 PRICE = dict(HATS)
+
+
+def hp(row, base):
+    """Цена шляпы для игрока: лучшая из скидки события и личного купона с колеса."""
+    p = discount(base)
+    if (c := coupon_pct(row)):
+        p = min(p, max(1, base - min(round(base * c / 100), COUPON_CAP)))
+    return p
 
 
 def find(e):
@@ -68,7 +77,7 @@ def menu_kb(row, page=0, private=False):
     items = all_items(row)[page * PER:(page + 1) * PER]
     btns = []
     for e in items:
-        price = "" if e in have or e not in PRICE else f" {fmt(discount(PRICE[e]))}"
+        price = "" if e in have or e not in PRICE else f" {fmt(hp(row, PRICE[e]))}"
         label = f"[{e}]" if row["hat"] == e else (f"🔘 {e}" if e in have else f"{e}{price}")
         btns.append(Btn(text=label, callback_data=f"ht:v:{e}:{row['id']}"))
     rows = [btns[i:i + 3] for i in range(0, len(btns), 3)]
@@ -79,6 +88,7 @@ def menu_kb(row, page=0, private=False):
     m = row.get("medal")
     if m and m["s"] == season_now() and row["slot"] != m["s"]:
         rows.append([Btn(text=f"{m['e']} Слот медали на сезон — {fmt(discount(SLOT_PRICE))} 💰", callback_data=f"ht:s:0:{row['id']}")])
+    rows.append([Btn(text="🎡 Колесо", callback_data=f"wh:m:{row['id']}"), Btn(text="📦 Кейсы", callback_data=f"cs:m:{row['id']}")])
     if row["hat"]:
         rows.append([Btn(text="🚫 Снять шляпу", callback_data=f"ht:w:-:{row['id']}")])
     rows.append(nav_row(row["id"], private))
@@ -87,7 +97,7 @@ def menu_kb(row, page=0, private=False):
 
 def view_text(row, e):
     prev = f"👤 {hat_tag({**row, 'hat': e})}{clean_name(row['name'])}"
-    price = "" if e in owned(row) or e not in PRICE else f"\nЦена: <b>{fmt(discount(PRICE[e]))}</b> 💰"
+    price = "" if e in owned(row) or e not in PRICE else f"\nЦена: <b>{fmt(hp(row, PRICE[e]))}</b> 💰"
     own = "\n🔘 <b>Шляпа у тебя есть</b>" + (" · <b>[надета]</b>" if row["hat"] == e else "") if e in owned(row) else ""
     note = "\n<i>Награда за стрик 365 дней.</i>" if e in SPECIAL else ""
     return f"{head(row)}\n{DIV}\nПредпросмотр:\n<blockquote>{prev}</blockquote>{price}{own}{note}"
@@ -97,7 +107,7 @@ def view_kb(row, e, private=False):
     if e in owned(row):
         a = Btn(text="🚫 Снять" if row["hat"] == e else "🎩 Надеть", callback_data=f"ht:w:{'-' if row['hat'] == e else e}:{row['id']}")
     else:
-        a = Btn(text=f"Купить за {fmt(discount(PRICE[e]))} 💰", callback_data=f"ht:b:{e}:{row['id']}")
+        a = Btn(text=f"Купить за {fmt(hp(row, PRICE[e]))} 💰", callback_data=f"ht:b:{e}:{row['id']}")
     return kb([a], [Btn(text="‹ Назад", callback_data=f"ht:m:{page_of(row, e)}:{row['id']}")], *([] if private else [[close_btn(row["id"])]]))
 
 
@@ -122,7 +132,7 @@ async def hat_cb(c: CallbackQuery):
     async with store.tx(("u", uid)) as t:
         P = t.r(("u", uid))
         if act == "b" and arg in PRICE and arg not in P["hats"]:
-            price = discount(PRICE[arg])
+            price = hp(P, PRICE[arg])
             if P["coins"] < price:
                 note = f"Нужно {fmt(price)} 💰"
             else:
@@ -130,6 +140,8 @@ async def hat_cb(c: CallbackQuery):
                 p["coins"] -= price
                 p["hats"].append(arg)
                 p["hat"] = arg
+                if price < discount(PRICE[arg]):
+                    p["coupon"] = {}
                 note = "Куплено и надето!"
                 evt("hat", u=U(c.from_user), state=f"куплена {arg} за {price}")
         elif act == "w" and (arg == "-" or arg in P["hats"]):

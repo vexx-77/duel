@@ -335,7 +335,8 @@ def help_kb(sec, owner, private):
     rows = [[b("duel", "🎯 Дуэль"), b("rr", "🔫 Рулетка")],
             [b("dice", "🎲 Кубик"), b("rps", "✊ КНБ")],
             [b("eco", "💰 Пули"), b("tx", "💸 Переводы")],
-            [Btn(text="🎩 Шляпы", callback_data=f"ht:m:0:{owner}"), Btn(text="📖 Гайд", callback_data=f"gd:1:{owner}")]]
+            [Btn(text="🎩 Шляпы", callback_data=f"ht:m:0:{owner}"), Btn(text="📖 Гайд", callback_data=f"gd:1:{owner}")],
+            [Btn(text="🎡 Колесо", callback_data=f"wh:m:{owner}"), Btn(text="📦 Кейсы", callback_data=f"cs:m:{owner}")]]
     if not private:
         rows.append([b("main", "🏠 Меню")])
     else:
