@@ -635,9 +635,6 @@ def loss_wait(uid):
     return LOSS_CD - (time.time() - LAST_LOSS.get(uid, 0))
 
 
-FAST_GAP = 1.2  # сек между первым и вторым броском в быстром режиме
-
-
 async def dice_flow(g: Game):
     try:
         while True:
@@ -654,7 +651,7 @@ async def dice_flow(g: Game):
                     raise RuntimeError("Telegram вернул сообщение без кубика")
                 msgs.append(s.message_id)
                 g.dice_msgs.append(s.message_id)
-                await asyncio.sleep((FAST_GAP if u == order(g)[0] else 0.3) if g.fast else DICE_ANIM)  # пауза между бросками: Telegram при слишком частых отправках чаще даёт одинаковые значения
+                await asyncio.sleep(DICE_ANIM)
                 if g.state != "fight":
                     return
                 vals[u] = g.dice[u] = s.dice.value
@@ -849,10 +846,6 @@ async def challenge(m: Message, args: list, kind: str, forced=None):
     if ctx.BOT_USERNAME:
         solo_words.add("@" + ctx.BOT_USERNAME.lower())
     fast = False
-    if kind == "dice":  # секретный ключ: без паузы на анимацию кубиков
-        fast_words = {"фаст", "фастом", "быстро", "fast"}
-        fast = any(a.lower() in fast_words for a in args)
-        args = [a for a in args if a.lower() not in fast_words]
     solo = any(a.lower() in solo_words for a in args)
     rp = m.reply_to_message
     if rp and rp.from_user and rp.from_user.id == ctx.BOT_ID:
