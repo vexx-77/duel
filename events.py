@@ -6,7 +6,7 @@ import random
 import time
 from contextlib import suppress
 from datetime import datetime
-from config import DATA_DIR, GLOBAL_DIR, MSK
+from config import ADMIN_IDS, DATA_DIR, GLOBAL_DIR, MSK
 from storage import store
 from evlog import evt
 
@@ -95,6 +95,34 @@ async def chats():
 MARKS = ("ЗОЛОТЫЕ ПОЛ ЧАСА", "ЗОЛОТЫЕ ПОЛЧАСА", "РАСПРОДАЖА ШЛЯП")
 
 
+ALERTED = set()
+
+
+async def unpin(gid, mid):
+    """Открепить сообщение; при неудаче пробует снять последний закреп и сообщает админу бота причину."""
+    from ctx import bot
+    err = None
+    try:
+        await bot.unpin_chat_message(gid, mid)
+        return True
+    except Exception as e:
+        err = e
+    try:  # запасной путь: снять последний закреп без id (он и есть наше событие)
+        pm = (await bot.get_chat(gid)).pinned_message
+        if pm and pm.message_id == mid:
+            await bot.unpin_chat_message(gid)
+            return True
+    except Exception as e:
+        err = e
+    logging.error("Событие: не открепил %s в %s: %s", mid, gid, err)
+    if (gid, mid) not in ALERTED:
+        ALERTED.add((gid, mid))
+        for aid in ADMIN_IDS:
+            with suppress(Exception):
+                await bot.send_message(aid, f"⚠️ Не смог открепить событие в чате {gid} (сообщение {mid}):\n{err}")
+    return False
+
+
 async def sweep():
     """Открепить просроченные закрепы событий, не завися от сохранённого состояния (перезапуск, потеря файла):
     смотрим, что закреплено в чате сейчас, и снимаем своё сообщение-событие старше получаса."""
@@ -116,11 +144,7 @@ async def sweep():
             if not (pm and pm.from_user and pm.from_user.id == bot.id and any(k in txt for k in MARKS)
                     and now - pm.date.timestamp() > LEN + 120):
                 break
-            try:
-                await bot.unpin_chat_message(gid, pm.message_id)
-                logging.info("Событие: открепил просроченное сообщение в %s", gid)
-            except Exception as e:
-                logging.warning("Событие: не открепил просроченное в %s: %s", gid, e)
+            if not await unpin(gid, pm.message_id):
                 break
         await asyncio.sleep(0.15)
 
@@ -142,7 +166,7 @@ async def start(st):
                 await bot.pin_chat_message(gid, s.message_id, disable_notification=False)
                 st["msgs"][str(gid)][1] = True
             except Exception as e:
-                logging.warning("Событие: не закрепил в %s: %s", gid, e)
+                logging.error("Событие: не закрепил в %s: %s", gid, e)
         save(st)
     st["started"] = True
     save(st)
@@ -153,10 +177,7 @@ async def stop(st):
     from ctx import bot
     for gid, (mid, pinned) in st.get("msgs", {}).items():
         if pinned:
-            try:
-                await bot.unpin_chat_message(int(gid), mid)
-            except Exception as e:
-                logging.warning("Событие: не открепил в %s: %s", gid, e)
+            await unpin(int(gid), mid)
         with suppress(Exception):
             await bot.send_message(int(gid), "⌛ Событие закончилось. Следующее — в случайное время завтра.",
                                    reply_to_message_id=mid)
@@ -168,7 +189,7 @@ async def loop():
     last_sweep = 0.0
     while True:
         try:
-            if time.time() - last_sweep > 300:
+            if time.time() - last_sweep > 120:
                 last_sweep = time.time()
                 await sweep()
             st, now = load(), time.time()

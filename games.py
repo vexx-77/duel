@@ -56,6 +56,8 @@ class Game:
     reveal: str = ""
     score: dict = field(default_factory=dict)
     flee: dict = field(default_factory=dict)
+    first: int = 0  # кто ходит первым (случайно) — он выше в списке
+    red: int = 0  # кто 🔴, второй 🔵 (случайно)
     shown: str = ""
     bonus: dict = field(default_factory=dict)
     log: list = field(default_factory=list)
@@ -123,6 +125,22 @@ RPS_WINS = 2
 REVEAL = 3
 
 
+def order(g: Game):
+    f = g.first or g.a
+    return [f, g.b if f == g.a else g.a]
+
+
+def col(g: Game, u):
+    return "🔴" if u == (g.red or g.a) else "🔵"
+
+
+def set_order(g: Game):
+    """Первый ход и цвет определяются случайно, а не по тому, кто бросил вызов."""
+    g.first = random.choice([g.a, g.b])
+    g.red = random.choice([g.a, g.b])
+    g.turn = g.first
+
+
 def rps_idle(g: Game):
     return [u for u in (g.a, g.b) if u not in g.pick]
 
@@ -166,7 +184,7 @@ def game_text(g: Game):
         if g.log:
             parts.append("<blockquote expandable>" + "\n".join(g.log[-30:]) + "</blockquote>")
         return "\n".join(parts)
-    parts = [head_line(g), DIV, player_line(g, g.a, "🔴"), player_line(g, g.b, "🔵"), DIV]
+    parts = [head_line(g), DIV, *[player_line(g, u, col(g, u)) for u in order(g)], DIV]
     if g.kind == "rps" and g.reveal:
         parts += [g.reveal]
         if g.log:
@@ -434,6 +452,11 @@ def delta_text(dc, dg, sign):
     return s
 
 
+def ordered(g: Game, blocks: dict):
+    """Блоки результата в порядке ходов (первый ходивший выше), а не по исходу игры."""
+    return [line for u in order(g) for line in blocks.get(u, [])]
+
+
 def rm(g, u):
     d = f" · 🎲 <b>{g.dice[u]}</b>" if g.kind == "dice" and u in g.dice else ""
     return g.m(u) + d
@@ -448,7 +471,7 @@ async def finish_solo(g: Game, w, l, why):
     g.ver += 1
     g.log.append(why)
     evt("game_end", chat=C(g.chat), game=g.kind, gid=g.id, solo=True, w=U(w), l=U(l), stake=0, moves=plain_log(g))
-    g.result = [f"🏆 <b>Победа:</b> {rm(g, w)}", f"💀 <b>Поражение:</b> {rm(g, l)}",
+    g.result = [*ordered(g, {w: [f"{col(g, w)} 🏆 <b>Победа:</b> {rm(g, w)}"], l: [f"{col(g, l)} 💀 <b>Поражение:</b> {rm(g, l)}"]}),
                 "<i>Тренировка: рейтинг и статистика не меняются</i>"]
     release(g)
     drop_dice(g, 5 if g.fast else 2)
@@ -518,9 +541,10 @@ async def finish(g: Game, w, l, why):
     evt("game_end", chat=C(g.chat), game=g.kind, gid=g.id, w=U(w), l=U(l), stake=g.stake, bonus=bonus,
         elo=[gain_g, -loss_g], moves=plain_log(g))
     money = f" · +{fmt(pot)} 💰" if pot else ""
-    g.result = [f"🏆 <b>Победа:</b> {rm(g, w)}", f"     {delta_text(gain_c, gain_g, '+')}{money}",
-                f"💀 <b>Поражение:</b> {rm(g, l)}",
-                f"     {delta_text(loss_c, loss_g, '−')} · отдых {LOSS_CD} сек"]
+    g.result = ordered(g, {
+        w: [f"{col(g, w)} 🏆 <b>Победа:</b> {rm(g, w)}", f"     {delta_text(gain_c, gain_g, '+')}{money}"],
+        l: [f"{col(g, l)} 💀 <b>Поражение:</b> {rm(g, l)}",
+            f"     {delta_text(loss_c, loss_g, '−')} · отдых {LOSS_CD} сек"]})
     if bonus:
         g.result.append(f"🔥 Серия из {st} побед · +{fmt(bonus)} 💰")
     if ach_txt:
@@ -618,7 +642,7 @@ async def dice_flow(g: Game):
     try:
         while True:
             vals, msgs = {}, []
-            for u in (g.a, g.b):
+            for u in order(g):
                 if g.state != "fight":
                     return
                 s = await asyncio.wait_for(
@@ -630,7 +654,7 @@ async def dice_flow(g: Game):
                     raise RuntimeError("Telegram вернул сообщение без кубика")
                 msgs.append(s.message_id)
                 g.dice_msgs.append(s.message_id)
-                await asyncio.sleep((FAST_GAP if u == g.a else 0.3) if g.fast else DICE_ANIM)  # пауза между бросками: Telegram при слишком частых отправках чаще даёт одинаковые значения
+                await asyncio.sleep((FAST_GAP if u == order(g)[0] else 0.3) if g.fast else DICE_ANIM)  # пауза между бросками: Telegram при слишком частых отправках чаще даёт одинаковые значения
                 if g.state != "fight":
                     return
                 vals[u] = g.dice[u] = s.dice.value
@@ -702,7 +726,7 @@ def kind_start(g: Game):
 
 
 def solo_init(g: Game):
-    g.turn = random.choice([g.a, g.b])
+    set_order(g)
     if g.kind == "rr":
         rr_spin(g)
         g.spins = {g.a: RR_SPINS, g.b: RR_SPINS}
@@ -1018,7 +1042,7 @@ async def on_wait(c: CallbackQuery, g: Game, act, user):
         raise
     g.b, g.bn = u, clean_name(user.full_name)
     evt("game_accept", u=U(user), chat=C(g.chat), gid=g.id)
-    g.turn = random.choice([g.a, g.b])
+    set_order(g)
     g.state = "fight"
     if g.kind == "rr":
         rr_spin(g)
@@ -1069,7 +1093,8 @@ async def on_rps(c: CallbackQuery, g: Game, act, u):
         verdict = f"🏆 Очко: {g.m(w)}"
     await c.answer("Выбор сделан")
     g.ver += 1  # на время показа таймеры не тикают
-    g.reveal = (f"👀 <b>Раунд {g.rnd}</b>\n{RPS[pa]} {g.m(g.a)}\n{RPS[pb]} {g.m(g.b)}\n{verdict}")
+    shown = {g.a: RPS[pa], g.b: RPS[pb]}
+    g.reveal = (f"👀 <b>Раунд {g.rnd}</b>\n" + "\n".join(f"{shown[u]} {g.m(u)}" for u in order(g)) + f"\n{verdict}")
     await redraw(g)
     await asyncio.sleep(REVEAL)
     g.reveal = ""
