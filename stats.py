@@ -223,7 +223,7 @@ async def render(uid, target):
     return await group_text(gid, uid), tabs(uid, admin, False, len(chats) > 1)
 
 
-@r.message(Cmd("статистика", "stats"))
+@r.message(Cmd("статистика", "стата", "stats"))
 async def stats_cmd(m: Message, args: list):
     uid = m.from_user.id
     if not is_private(m.chat):

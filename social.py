@@ -44,7 +44,7 @@ def form_line(pg, uid, n=20, chat=None, rating=None):
     return f"📈 Рейтинг: <code>{bars}</code>\n({signed(now - cur)} за последние {len(deltas)} игр)"
 
 
-@r.message(Cmd("профиль", "проф", "стата", "profile", "me", args=True))
+@r.message(Cmd("профиль", "проф", "profile", "me", args=True))
 async def profile(m: Message, args: list, forced=None):
     private = is_private(m.chat)
     rep = m.reply_to_message
