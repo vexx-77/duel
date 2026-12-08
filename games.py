@@ -12,9 +12,9 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 import ctx
 from config import BOT_NAME, CANCEL_TTL, CHALLENGE_TIMEOUT, DICE_ANIM, DICE_FAIR, DICE_TIMEOUT, DIV, DUEL_AIM, DUEL_CHANCE, DUEL_DRAW_AT, DUEL_FIRST_SHOT, DUEL_LONG_AT, DUEL_MAX_AIM, DUEL_MISS, ELO_K, ELO_SCALE, FLEE_CONFIRM, GAMES, LOSS_CD, LOSS_RATIO, REFUSE_CD, NOT_YOURS, PENDING_TTL, PERSONAL_HISTORY_MAX, RESULT_TTL, RR_CHAMBERS, RR_SPINS, STAT_COLS, STREAK_BONUS_CAP, TURN_TIMEOUT, WATCH_EVERY
-from util import clean_name, day_hit, day_step, dur, esc, fmt, give_ach, left
+from util import clean_name, clean_note, day_hit, day_step, dur, esc, fmt, give_ach, left
 from storage import store
-from core import Cmd, _del, ban_of, ban_plate, bg, ensure, err, is_private, kb, me, mention, parse_amount, say, schedule, th, track, unschedule
+from core import Cmd, _del, split_cmd, ban_of, ban_plate, bg, ensure, err, is_private, kb, me, mention, parse_amount, say, schedule, th, track, unschedule
 from quests import qp
 from units import plural
 from evlog import C, U, evt
@@ -55,6 +55,7 @@ class Game:
     reveal: str = ""
     score: dict = field(default_factory=dict)
     flee: dict = field(default_factory=dict)
+    note: str = ""  # комментарий к вызову (уже безопасный HTML)
     first: int = 0  # кто ходит первым (случайно) — он выше в списке
     red: int = 0  # кто 🔴, второй 🔵 (случайно)
     shown: str = ""
@@ -177,13 +178,14 @@ def game_text(g: Game):
         return (f"{g.title()}\n{DIV}\n"
                 f"{mention(g.a, g.an)} бросает вызов\n"
                 f"<blockquote>Соперник: {tgt}\n{st}{fair}</blockquote>\n"
+                + (f"💬 <i>{g.note}</i>\n" if g.note else "") +
                 f"⏱ На ответ <b>{dur(CHALLENGE_TIMEOUT)}</b>")
     if g.state == "done":
         parts = [head_line(g), DIV, *g.result]
         if g.log:
             parts.append("<blockquote expandable>" + "\n".join(g.log[-30:]) + "</blockquote>")
         return "\n".join(parts)
-    parts = [head_line(g), DIV, *[player_line(g, u, col(g, u)) for u in order(g)], DIV]
+    parts = [head_line(g), DIV, *[player_line(g, u, col(g, u)) for u in order(g)], *([f"💬 <i>{g.note}</i>"] if g.note else []), DIV]
     if g.kind == "rps" and g.reveal:
         parts += [g.reveal]
         if g.log:
@@ -798,7 +800,7 @@ async def make_solo(chat_id, thread, user, kind, cmd_msg):
     return None
 
 
-async def make_game(chat_id, thread, user, kind, tid, tname, stake, cmd_msg):
+async def make_game(chat_id, thread, user, kind, tid, tname, stake, cmd_msg, note=""):
     if tid == ctx.BOT_ID:
         return await make_solo(chat_id, thread, user, kind, cmd_msg)
     if user.id in BUSY and not await drop_own_wait(user.id, "✖️ Вызов заменён новым от {m}."):
@@ -818,7 +820,7 @@ async def make_game(chat_id, thread, user, kind, tid, tname, stake, cmd_msg):
         BUSY.pop(user.id, None)
         raise
     g = Game(id=next(SEQ), kind=kind, chat=chat_id, a=user.id, an=clean_name(user.full_name), b=tid, bn=tname,
-             stake=stake, thread=thread, cmd=cmd_msg)
+             stake=stake, thread=thread, cmd=cmd_msg, note=note or "")
     GAMES_LIVE[g.id] = g
     BUSY[user.id] = g.id
     try:
@@ -840,14 +842,14 @@ PENDING: dict[str, dict] = {}
 REFUSED: dict[tuple, float] = {}
 
 
-async def busy_prompt(m: Message, kind, tid, tname, stake):
+async def busy_prompt(m: Message, kind, tid, tname, stake, note=""):
     now = time.time()
     for k in [k for k, v in PENDING.items() if v["exp"] < now]:
         PENDING.pop(k, None)
     g = GAMES_LIVE.get(BUSY.get(m.from_user.id))
     token = secrets.token_urlsafe(6)
     PENDING[token] = {"uid": m.from_user.id, "chat": m.chat.id, "thread": th(m), "kind": kind, "tid": tid,
-                      "tname": tname, "stake": stake, "cmd": m.message_id, "exp": now + PENDING_TTL}
+                      "tname": tname, "stake": stake, "note": note, "cmd": m.message_id, "exp": now + PENDING_TTL}
     if g and g.state == "fight":
         text, label = "ты сейчас в игре. Можно сдаться и сразу предложить новую.", "🏳 Сдаться в текущей игре"
     else:
@@ -857,6 +859,11 @@ async def busy_prompt(m: Message, kind, tid, tname, stake):
 
 
 async def challenge(m: Message, args: list, kind: str, forced=None):
+    note = ""
+    if m.text and "\n" in m.text:  # со второй строки — комментарий, команда разбирается только по первой
+        first, _, tail = m.text.partition("\n")
+        args = split_cmd(first)[1]
+        note = clean_note(tail) or ""
     solo_words = {"соло", "solo", "бот", "bot"}
     if ctx.BOT_USERNAME:
         solo_words.add("@" + ctx.BOT_USERNAME.lower())
@@ -912,9 +919,9 @@ async def challenge(m: Message, args: list, kind: str, forced=None):
         gb, cb = await ban_of(tid, m.chat.id)
         if gb or cb:
             return await err(m, "этого игрока вызвать нельзя.\n" + "\n".join(ban_plate(gb, cb)))
-    res = await make_game(m.chat.id, th(m), u, kind, tid, tname, stake, m.message_id)
+    res = await make_game(m.chat.id, th(m), u, kind, tid, tname, stake, m.message_id, note)
     if res == BUSY_MARK:
-        return await busy_prompt(m, kind, tid, tname, stake)
+        return await busy_prompt(m, kind, tid, tname, stake, note)
     if res:
         return await err(m, res)
 
@@ -962,7 +969,7 @@ async def pending_cb(c: CallbackQuery):
     with suppress(Exception):
         await c.message.delete()
     res = await make_game(p["chat"], p["thread"], c.from_user, p["kind"], p["tid"], p["tname"], p["stake"],
-                          p["cmd"])
+                          p["cmd"], p.get("note", ""))
     if res:
         bg(_del(p["chat"], p["cmd"], 0))
         return await c.answer("Не получилось: " + re.sub(r"<[^>]+>", "", res if res != BUSY_MARK else "ты всё ещё в игре"),

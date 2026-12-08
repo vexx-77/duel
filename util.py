@@ -39,6 +39,54 @@ def esc(s):
     return html.escape(s or "?")
 
 
+NOTE_MAX = 75
+_NOTE_SAFE = {"@": "＠", "/": "／", "#": "＃", "$": "＄", ".": "․", "\\": "＼", "`": "ˋ"}
+
+
+def _emoji(ch):
+    o = ord(ch)
+    return (0x1F000 <= o <= 0x1FAFF and not 0x1F3FB <= o <= 0x1F3FF) or 0x2600 <= o <= 0x27BF or o in (
+        0x2B50, 0x2B55, 0x231A, 0x231B, 0x23E9, 0x23EA, 0x23EB, 0x23EC, 0x23F0, 0x23F3, 0x2705, 0x274C, 0x2764)
+
+
+def clean_note(text):
+    """Комментарий к вызову: одна строка до 75 «единиц» (эмодзи = 2). Возвращает безопасный HTML-текст или None.
+    Всё, что вписал игрок, остаётся простым текстом: HTML экранируется, упоминания, ссылки, команды, хэштеги
+    обезвреживаются; управляющие и невидимые символы, zalgo — комментарий отбрасывается."""
+    import unicodedata
+    if not text:
+        return None
+    s = " ".join(text.split())
+    if not s:
+        return None
+    run = 0
+    for ch in s:
+        cat = unicodedata.category(ch)
+        if cat[0] == "M":
+            run += 1
+            if ch not in "\ufe0f\ufe0e" and run > 2 or run > 3:
+                return None  # zalgo
+            continue
+        run = 0
+        if cat[0] == "C" and ch != "\u200d":
+            return None  # управляющие, невидимые, RTL-подмена и т.п.
+        if cat in ("Zl", "Zp"):
+            return None
+    out, size = [], 0
+    for ch in s:
+        w = 0 if (unicodedata.category(ch)[0] == "M" or ch == "\u200d" or 0x1F3FB <= ord(ch) <= 0x1F3FF) else (2 if _emoji(ch) else 1)
+        if size + w > NOTE_MAX:
+            break
+        size += w
+        out.append(ch)
+    while out and (out[-1] == "\u200d" or out[-1] == " "):
+        out.pop()
+    s = "".join(out).strip()
+    if not s:
+        return None
+    return html.escape("".join(_NOTE_SAFE.get(c, c) for c in s), quote=True)
+
+
 def pct(x):
     return str(x).replace(".", ",")
 
