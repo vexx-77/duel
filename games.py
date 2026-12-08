@@ -14,7 +14,7 @@ import ctx
 from config import BOT_NAME, CANCEL_TTL, CHALLENGE_TIMEOUT, DICE_ANIM, DICE_FAIR, DICE_TIMEOUT, DIV, DUEL_AIM, DUEL_CHANCE, DUEL_DRAW_AT, DUEL_FIRST_SHOT, DUEL_LONG_AT, DUEL_MAX_AIM, DUEL_MISS, ELO_K, ELO_SCALE, FLEE_CONFIRM, GAMES, LOSS_CD, LOSS_RATIO, REFUSE_CD, NOT_YOURS, PENDING_TTL, PERSONAL_HISTORY_MAX, RESULT_TTL, RR_CHAMBERS, RR_SPINS, STAT_COLS, STREAK_BONUS_CAP, TURN_TIMEOUT, WATCH_EVERY
 from util import clean_name, clean_note, day_hit, day_step, dur, esc, fmt, give_ach, left
 from storage import store
-from core import Cmd, _del, split_cmd, ban_of, ban_plate, bg, ensure, err, is_private, kb, me, mention, parse_amount, say, schedule, th, track, unschedule
+from core import NOTE_OK, Cmd, _del, split_cmd, ban_of, ban_plate, bg, ensure, err, is_private, kb, me, mention, parse_amount, say, schedule, th, track, unschedule
 from quests import qp
 from units import plural
 from evlog import C, U, evt
@@ -1194,3 +1194,24 @@ async def on_rr(c: CallbackQuery, g: Game, act, u):
 
 for _k in ("duel", "rr", "dice", "rps"):
     PICK_HANDLERS[_k] = (lambda m, a, f, k=_k: challenge(m, a, k, f))
+
+
+@r.edited_message(F.text)
+async def edited_challenge(m: Message):
+    """Правка сообщения с командой игры: комментарий обновляется, пока игра не закончилась."""
+    if not m.from_user or not m.text:
+        return
+    first, _, tail = m.text.partition("\n")
+    w, _ = split_cmd(first)
+    if w not in NOTE_OK:
+        return
+    g = next((x for x in GAMES_LIVE.values() if x.cmd == m.message_id and x.chat == m.chat.id and x.a == m.from_user.id), None)
+    if not g or g.solo:
+        return
+    note = clean_note(tail) or ""
+    async with g.lock:
+        if g.state not in ("wait", "fight") or note == g.note:
+            return
+        g.note = note
+        await redraw(g)
+    evt("game_note", u=U(m.from_user), chat=C(m.chat), gid=g.id, note=bool(note))
