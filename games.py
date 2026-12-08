@@ -177,15 +177,15 @@ def game_text(g: Game):
         fair = f"\n{DICE_FAIR}" if g.kind == "dice" else ""
         return (f"{g.title()}\n{DIV}\n"
                 f"{mention(g.a, g.an)} бросает вызов\n"
+                + (f"<blockquote>Комментарий: «{g.note}»</blockquote>\n" if g.note else "") +
                 f"<blockquote>Соперник: {tgt}\n{st}{fair}</blockquote>\n"
-                + (f"💬 <i>{g.note}</i>\n" if g.note else "") +
                 f"⏱ На ответ <b>{dur(CHALLENGE_TIMEOUT)}</b>")
     if g.state == "done":
         parts = [head_line(g), DIV, *g.result]
         if g.log:
             parts.append("<blockquote expandable>" + "\n".join(g.log[-30:]) + "</blockquote>")
         return "\n".join(parts)
-    parts = [head_line(g), DIV, *[player_line(g, u, col(g, u)) for u in order(g)], *([f"💬 <i>{g.note}</i>"] if g.note else []), DIV]
+    parts = [head_line(g), DIV, *[player_line(g, u, col(g, u)) for u in order(g)], *([f"<blockquote>Комментарий: «{g.note}»</blockquote>"] if g.note else []), DIV]
     if g.kind == "rps" and g.reveal:
         parts += [g.reveal]
         if g.log:
