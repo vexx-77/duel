@@ -25,7 +25,6 @@ import tourney  # noqa: F401
 import dday  # noqa: F401
 import backup  # noqa: F401
 import bans  # noqa: F401
-import usage
 import guide  # noqa: F401
 import stats  # noqa: F401
 import season
@@ -83,8 +82,6 @@ async def cancel_all(text):
 async def shutdown():
     with suppress(Exception):
         await asyncio.wait_for(cancel_all("🛑 Бот выключен, игра отменена, ставки возвращены."), 20)
-    with suppress(Exception):
-        usage.flush()
     evt("stop")
     for t in list(_tasks):
         t.cancel()
@@ -154,7 +151,6 @@ async def main():
             await bot.set_my_default_administrator_rights(ChatAdministratorRights(**flags))
         await bot.delete_webhook(drop_pending_updates=True)
         bg(watcher())
-        bg(usage.loop())
         bg(season.loop())
         bg(events.loop())
         bg(tourney.loop())

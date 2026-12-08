@@ -756,8 +756,27 @@ async def join_bot(c: CallbackQuery, g: Game, user):
         await redraw(g)
 
 
+async def drop_own_wait(uid, why):
+    """Если у игрока висит свой непринятый вызов — отменить его (без вопросов). True, если занятости больше нет."""
+    g = GAMES_LIVE.get(BUSY.get(uid))
+    if not (g and g.state == "wait" and g.a == uid):
+        return uid not in BUSY
+    try:
+        await asyncio.wait_for(g.lock.acquire(), 2)
+    except asyncio.TimeoutError:
+        return False
+    try:
+        if g.state == "wait":
+            evt("game_cancel", u={"id": uid, "name": g.an, "un": ""}, chat=C(g.chat), gid=g.id)
+            fire(g, g.b)
+            await close_simple(g, why.format(m=esc(g.an)))
+    finally:
+        g.lock.release()
+    return uid not in BUSY
+
+
 async def make_solo(chat_id, thread, user, kind, cmd_msg):
-    if user.id in BUSY:
+    if user.id in BUSY and not await drop_own_wait(user.id, "✖️ Вызов отменён: {m} начинает другую игру."):
         return BUSY_MARK
     g = Game(id=next(SEQ), kind=kind, chat=chat_id, a=user.id, an=clean_name(user.full_name), b=ctx.BOT_ID,
              bn=BOT_NAME, stake=0, thread=thread, cmd=cmd_msg, solo=True, state="fight")
@@ -782,14 +801,11 @@ async def make_solo(chat_id, thread, user, kind, cmd_msg):
 async def make_game(chat_id, thread, user, kind, tid, tname, stake, cmd_msg):
     if tid == ctx.BOT_ID:
         return await make_solo(chat_id, thread, user, kind, cmd_msg)
-    if user.id in BUSY:
+    if user.id in BUSY and not await drop_own_wait(user.id, "✖️ Вызов заменён новым от {m}."):
         return BUSY_MARK
     BUSY[user.id] = -1
     try:
         if tid:
-            if tid in BUSY:
-                BUSY.pop(user.id, None)
-                return "соперник сейчас в другой игре."
             t = await store.read(("u", tid))
             if t["coins"] < stake:
                 BUSY.pop(user.id, None)
@@ -1016,7 +1032,15 @@ async def on_wait(c: CallbackQuery, g: Game, act, user):
     if g.b and u != g.b:
         return await c.answer("Этот вызов не для тебя", show_alert=True)
     if u in BUSY:
-        return await c.answer("Ты уже в другой игре", show_alert=True)
+        mine = GAMES_LIVE.get(BUSY[u])
+        if mine is g or not (mine and mine.state == "wait" and mine.a == u):
+            return await c.answer("Сначала доиграй текущую игру — потом сможешь принять вызов", show_alert=True)
+        if not await drop_own_wait(u, "✖️ Вызов отменён: {m} принимает другой вызов."):
+            return await c.answer("Не получилось отменить твой вызов, попробуй ещё раз", show_alert=True)
+    if u in BUSY:
+        return await c.answer("Сначала доиграй текущую игру — потом сможешь принять вызов", show_alert=True)
+    if g.state != "wait":
+        return await c.answer("Вызов уже недоступен", show_alert=True)
     BUSY[u] = g.id
     frozen = False
     try:

@@ -1,7 +1,6 @@
 import asyncio
 import logging
 import time
-import usage
 from datetime import datetime
 from aiogram import BaseMiddleware
 from aiogram.filters import Filter
@@ -251,7 +250,6 @@ class Cmd(Filter):
             return False
         _last_cmd[m.from_user.id] = now
         evt("cmd", u=U(m.from_user), chat=C(m.chat), text=m.text[:200])
-        usage.hit(self.main)
         return {"args": rest}
 
 

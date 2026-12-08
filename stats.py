@@ -10,7 +10,6 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton as Btn, Message
 from config import ADMIN_IDS, DATA_DIR, DIV, GAMES, GROUPS_DIR, NOT_YOURS, USERS_DIR
 from core import Cmd, close_btn, is_private, kb, public_name, say
 from ctx import r
-import usage
 from social import user_chats
 from storage import store
 from util import esc, fmt, fmt_dt, is_junk_id
@@ -182,22 +181,12 @@ async def bot_text():
             + ("🔥 <b>Больше всех игр:</b>\n" + "\n".join(pl) if pl else ""))
 
 
-def cmd_text():
-    today, week = usage.window(1), usage.window(7)
-    rows = sorted(usage.TOTAL.items(), key=lambda x: -x[1])[:25]
-    body = [f"<code>{c}</code> — сегодня <b>{today.get(c, 0)}</b> · 7 дн <b>{week.get(c, 0)}</b> · всего <b>{n}</b>"
-            for c, n in rows] or ["<i>пока пусто</i>"]
-    return (f"📈 <b>ИСПОЛЬЗОВАНИЕ КОМАНД</b>\n{DIV}\nСинонимы считаются вместе, без учёта уникальности.\n"
-            f"<blockquote expandable>" + "\n".join(body) + "</blockquote>")
-
-
-def tabs(owner, admin, bot_tab, many, cmd_tab=False):
+def tabs(owner, admin, bot_tab, many):
     rows = []
     if admin:
         rows.append([Btn(text=("● " if bot_tab else "") + "🤖 Бот", callback_data=f"st:{owner}:bot"),
-                     Btn(text=("● " if not bot_tab and not cmd_tab else "") + "💬 Чаты", callback_data=f"st:{owner}:0"),
-                     Btn(text=("● " if cmd_tab else "") + "📈 Команды", callback_data=f"st:{owner}:cmd")])
-    if many and not bot_tab and not cmd_tab:
+                     Btn(text=("● " if not bot_tab else "") + "💬 Чаты", callback_data=f"st:{owner}:0")])
+    if many and not bot_tab:
         rows.append([Btn(text="‹ К чатам", callback_data=f"st:{owner}:0")])
     rows.append([close_btn(owner)])
     return kb(*rows)
@@ -208,14 +197,11 @@ async def render(uid, target):
     chats = await user_chats(uid)
     if target == "bot" and admin:
         return await bot_text(), tabs(uid, admin, True, False)
-    if target == "cmd" and admin:
-        return cmd_text(), tabs(uid, admin, False, False, True)
     if not chats:
         return "📊 Ты пока не играл ни в одном чате — статистика появится после первой игры в группе.", tabs(uid, admin, False, False)
     if target in ("0", "") and len(chats) > 1:
         rows = [[Btn(text=t[:32], callback_data=f"st:{uid}:{gid}")] for gid, t in chats]
-        head = [[Btn(text="🤖 Бот", callback_data=f"st:{uid}:bot"), Btn(text="● 💬 Чаты", callback_data=f"st:{uid}:0"),
-                 Btn(text="📈 Команды", callback_data=f"st:{uid}:cmd")]] if admin else []
+        head = [[Btn(text="🤖 Бот", callback_data=f"st:{uid}:bot"), Btn(text="● 💬 Чаты", callback_data=f"st:{uid}:0")]] if admin else []
         return "📊 <b>СТАТИСТИКА</b>\nВыбери чат:", kb(*head, *rows, [close_btn(uid)])
     gid = chats[0][0] if target in ("0", "") or not target.lstrip("-").isdigit() else int(target)
     if gid not in [c[0] for c in chats]:
