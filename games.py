@@ -1036,6 +1036,8 @@ async def on_wait(c: CallbackQuery, g: Game, act, user):
         if mine is g or not (mine and mine.state == "wait" and mine.a == u):
             return await c.answer("Сначала доиграй текущую игру — потом сможешь принять вызов", show_alert=True)
         if not await drop_own_wait(u, "✖️ Вызов отменён: {m} принимает другой вызов."):
+            if mine.state == "fight":
+                return await c.answer("Твой вызов как раз приняли — сначала доиграй эту игру", show_alert=True)
             return await c.answer("Не получилось отменить твой вызов, попробуй ещё раз", show_alert=True)
     if u in BUSY:
         return await c.answer("Сначала доиграй текущую игру — потом сможешь принять вызов", show_alert=True)
