@@ -1210,7 +1210,7 @@ async def edited_challenge(m: Message):
         return
     note = clean_note(tail) or ""
     async with g.lock:
-        if g.state not in ("wait", "fight") or note == g.note:
+        if g.state != "wait" or note == g.note:
             return
         g.note = note
         await redraw(g)
