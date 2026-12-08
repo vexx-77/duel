@@ -926,22 +926,22 @@ async def challenge(m: Message, args: list, kind: str, forced=None):
         return await err(m, res)
 
 
-@r.message(Cmd("дуэль", "duel", "дуель", "вызов", "дд", args=True))
+@r.message(Cmd("дуэль", "duel", "дуель", "вызов", "дд", args=True, note=True))
 async def duel_cmd(m: Message, args: list):
     await challenge(m, args, "duel")
 
 
-@r.message(Cmd("рулетка", "русская рулетка", "роковая рулетка", "русская", "револьвер", "барабан", "roulette", "rr", "рр", args=True))
+@r.message(Cmd("рулетка", "русская рулетка", "роковая рулетка", "русская", "револьвер", "барабан", "roulette", "rr", "рр", args=True, note=True))
 async def rr_cmd(m: Message, args: list):
     await challenge(m, args, "rr")
 
 
-@r.message(Cmd("кубик", "кубики", "кубы", "кости", "dice", "куб", "кк", args=True))
+@r.message(Cmd("кубик", "кубики", "кубы", "кости", "dice", "куб", "кк", args=True, note=True))
 async def dice_cmd(m: Message, args: list):
     await challenge(m, args, "dice")
 
 
-@r.message(Cmd("кнб", "камень-ножницы-бумага", "камень", "rps", args=True))
+@r.message(Cmd("кнб", "камень-ножницы-бумага", "камень", "rps", args=True, note=True))
 async def rps_cmd(m: Message, args: list):
     await challenge(m, args, "rps")
 

@@ -207,9 +207,14 @@ ARGS_OK = set()
 LONG_OK = set()
 
 
+NOTE_OK: set = set()  # команды, у которых со второй строки идёт комментарий (игры)
+
+
 def args_fit(text, w, rest):
     if not rest:
         return True
+    if w in NOTE_OK:
+        text = (text or "").split("\n", 1)[0]
     return w in ARGS_OK and (w in LONG_OK or (len(rest) <= 3 and "\n" not in (text or "")))
 
 
@@ -217,6 +222,8 @@ def split_cmd(text):
     parts = (text or "").split()
     if not parts:
         return None, []
+    if "\n" in text and parts[0].lower().lstrip("/!.").partition("@")[0] in NOTE_OK:
+        parts = text.split("\n", 1)[0].split()  # комментарий со второй строки в команду не входит
     w = parts[0].lower()
     if w[0] in "/!.":
         w = w[1:]
@@ -231,8 +238,10 @@ def split_cmd(text):
 
 
 class Cmd(Filter):
-    def __init__(self, *names, args=False, args_for=(), long=False):
+    def __init__(self, *names, args=False, args_for=(), long=False, note=False):
         self.names = set(names)
+        if note:
+            NOTE_OK.update(names)
         self.main = names[0]
         if long:
             LONG_OK.update(names)
