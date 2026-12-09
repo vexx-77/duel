@@ -9,9 +9,9 @@ from datetime import datetime
 import ctx
 import events
 from config import PAGE_SIZE, PERSONAL_XH_MAX, DAILY_CD, DIV, INFO_TTL, JOBS, MSK, NOT_YOURS, TX_CD, TX_CONFIRM, TX_CONFIRM2, TX_FEE, TX_FREE_DAY, TX_TTL, WORK_CD
-from util import clean_name, esc, hat_tag, pct, dur, fmt, is_junk_id, left, work_mult
+from util import clean_name, clean_note, esc, hat_tag, pct, dur, fmt, is_junk_id, left, work_mult
 from storage import store
-from core import Cmd, ban_of, ban_plate, close_btn, link_name, say_np, ensure, err, is_private, kb, me, mention, parse_amount, say, schedule, unschedule
+from core import Cmd, split_cmd, ban_of, ban_plate, close_btn, link_name, say_np, ensure, err, is_private, kb, me, mention, parse_amount, say, schedule, unschedule
 from quests import qp
 from evlog import C, U, evt
 from pick import PICK_HANDLERS, lookup_arg, is_amount, resolve_user
@@ -66,6 +66,10 @@ def xfer_all(S, bal, recv_pays):
     return amt
 
 
+def note_block(note):
+    return f"\n<blockquote>Комментарий: «{note}»</blockquote>" if note else ""
+
+
 def xfer_cd(S, tid):
     return TX_CD - (time.time() - S["x_to"].get(str(tid), 0))
 
@@ -78,6 +82,8 @@ def xfer_text(p, S, stage=0):
         box += f"\nКомиссия {pct(TX_FEE)}% сверх {fmt(TX_FREE_DAY)} в сутки: <b>{fmt(fee)}</b> (с {who})"
     box += f"\nС тебя спишется: <b>{fmt(pay)}</b> 💰"
     lines = [f"💸 <b>ПЕРЕВОД</b>\n{DIV}", f"<blockquote>{box}</blockquote>"]
+    if p.get("note"):
+        lines.append(f"<blockquote>Комментарий: «{p['note']}»</blockquote>")
     if stage:
         lines.append("⚠️ <b>Крупный перевод.</b> Нажми ещё раз, чтобы отправить.")
     return "\n".join(lines)
@@ -94,7 +100,7 @@ def short_text(pay, coins):
     return f"не хватает пуль — нужно {fmt(pay)} 💰, у тебя {fmt(coins)} (не хватает {fmt(pay - coins)})"
 
 
-async def do_transfer(sid, tid, amt, recv, chat=None):
+async def do_transfer(sid, tid, amt, recv, chat=None, note=""):
     keys = [("u", sid), ("u", tid)] + ([("g", chat)] if chat and chat < 0 else [])
     async with store.tx(*keys) as t:
         S = t.r(("u", sid))
@@ -113,7 +119,7 @@ async def do_transfer(sid, tid, amt, recv, chat=None):
         S["x_to"] = to
         R = t.w(("u", tid))
         R["coins"] += get
-        entry = {"t": now, "f": sid, "to": tid, "a": amt, "fee": fee, "g": get, "c": chat or 0}
+        entry = {"t": now, "f": sid, "to": tid, "a": amt, "fee": fee, "g": get, "c": chat or 0, **({"n": note} if note else {})}
         for X in (S, R):
             X["xh"].append(entry)
             del X["xh"][:-PERSONAL_XH_MAX]
@@ -123,8 +129,13 @@ async def do_transfer(sid, tid, amt, recv, chat=None):
     return (fee, get, pay), None
 
 
-@r.message(Cmd("передать", "скинуть", "отправить", "перевести", "перевод", "give", "pay", args=True))
+@r.message(Cmd("передать", "скинуть", "отправить", "перевести", "перевод", "give", "pay", args=True, note=True))
 async def give_cmd(m: Message, args: list, forced=None):
+    note = ""
+    if m.text and "\n" in m.text:  # со второй строки — комментарий к переводу
+        first, _, tail = m.text.partition("\n")
+        args = split_cmd(first)[1]
+        note = clean_note(tail) or ""
     sid = m.from_user.id
     tid = tname = None
     rep_ = m.reply_to_message
@@ -171,28 +182,28 @@ async def give_cmd(m: Message, args: list, forced=None):
     if (pay := xfer_plan(p, amt, recv)[2]) > p["coins"]:
         if recv or amt > p["coins"]:
             return await err(m, short_text(pay, p["coins"]))
-        need = 0 if amt <= TX_CONFIRM else (2 if amt > TX_CONFIRM2 else 1)
+        need = 0 if amt <= TX_CONFIRM else (2 if amt >= TX_CONFIRM2 else 1)
         token = secrets.token_urlsafe(6)
         TRANSFERS[token] = {"from": sid, "to": tid, "toname": tname, "amt": amt, "need": need, "stage": 0,
-                            "recv": True, "all": False, "chat": m.chat.id, "exp": time.time() + TX_TTL}
+                            "recv": True, "all": False, "note": note, "chat": m.chat.id, "exp": time.time() + TX_TTL}
         return await err(m, short_text(pay, p["coins"]) + "\nМожно вычесть комиссию из суммы перевода.",
                          markup=kb([Btn(text="💳 Перевести, вычтя комиссию из суммы", callback_data=f"tx:{token}:rc")],
                                    [Btn(text="✖️ Отмена", callback_data=f"tx:{token}:no")]))
     if (w := xfer_cd(p, tid)) > 0:
         return await err(m, f"этому игроку можно переводить раз в {dur(TX_CD)} — ещё {int(w) + 1} сек.")
     if amt <= TX_CONFIRM:
-        res, e = await do_transfer(sid, tid, amt, recv, m.chat.id)
+        res, e = await do_transfer(sid, tid, amt, recv, m.chat.id, note)
         if e:
             return await err(m, e)
         fee, get, pay = res
         extra = f" · комиссия {fmt(fee)}" if fee else ""
-        return await say(m, f"💸 {me(m.from_user)} → {mention(tid, tname)} · <b>{fmt(get)}</b> 💰{extra}")
+        return await say(m, f"💸 {me(m.from_user)} → {mention(tid, tname)} · <b>{fmt(get)}</b> 💰{extra}" + note_block(note))
     for k in [k for k, v in TRANSFERS.items() if v["exp"] < time.time()]:
         TRANSFERS.pop(k, None)
     token = secrets.token_urlsafe(6)
-    need = 2 if amt > TX_CONFIRM2 else 1
+    need = 2 if amt >= TX_CONFIRM2 else 1
     pr = {"from": sid, "to": tid, "toname": tname, "amt": amt, "need": need, "stage": 0, "recv": recv,
-          "all": all_in, "chat": m.chat.id, "exp": time.time() + TX_TTL}
+          "all": all_in, "note": note, "chat": m.chat.id, "exp": time.time() + TX_TTL}
     TRANSFERS[token] = pr
     await say(m, xfer_text(pr, p), markup=xfer_kb(token, pr, False), ttl=TX_TTL)
 
@@ -238,7 +249,7 @@ async def give_cb(c: CallbackQuery):
             await c.message.edit_text(xfer_text(pr, S, 1), reply_markup=xfer_kb(token, pr, True))
         return await c.answer("Подтверди ещё раз")
     TRANSFERS.pop(token, None)
-    res, e = await do_transfer(pr["from"], pr["to"], pr["amt"], pr["recv"], pr.get("chat"))
+    res, e = await do_transfer(pr["from"], pr["to"], pr["amt"], pr["recv"], pr.get("chat"), pr.get("note", ""))
     if e:
         with suppress(TelegramBadRequest):
             await c.message.edit_text(f"⚠️ {mention(pr['from'], c.from_user.full_name)}, {e}")
@@ -247,7 +258,7 @@ async def give_cb(c: CallbackQuery):
     extra = f" · комиссия {fmt(fee)}" if fee else ""
     with suppress(TelegramBadRequest):
         await c.message.edit_text(f"💸 {me(c.from_user)} → {mention(pr['to'], pr['toname'])} · "
-                                  f"<b>{fmt(get)}</b> 💰{extra}")
+                                  f"<b>{fmt(get)}</b> 💰{extra}" + note_block(pr.get("note", "")))
     schedule(c.message.chat.id, c.message.message_id, INFO_TTL)
     await c.answer("Готово!")
 
@@ -334,12 +345,12 @@ def xh_name(uid):
 def xh_line(e, viewer, group):
     when = datetime.fromtimestamp(e["t"], MSK).strftime("%d.%m %H:%M")
     pay = e["g"] + e["fee"]
-    fee = f" · комиссия {fmt(e['fee'])}" if e["fee"] else ""
+    fee = (f" · комиссия {fmt(e['fee'])}" if e["fee"] else "") + (f" · «{e['n']}»" if e.get("n") else "")
     if group:
         return f"{when} · {xh_name(e['f'])} → {xh_name(e['to'])} · <b>{fmt(e['g'])}</b> 💰{fee}"
     if e["f"] == viewer:
         return f"{when} · › {xh_name(e['to'])} · <b>−{fmt(pay)}</b> 💰{fee}"
-    return f"{when} · ‹ {xh_name(e['f'])} · <b>+{fmt(e['g'])}</b> 💰"
+    return f"{when} · ‹ {xh_name(e['f'])} · <b>+{fmt(e['g'])}</b> 💰" + (f" · «{e['n']}»" if e.get("n") else "")
 
 
 async def xh_text(scope, uid, chat_id, page, link=True):

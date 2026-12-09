@@ -5,7 +5,7 @@ from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import CallbackQuery, InlineKeyboardButton as Btn, Message
 from config import (CHALLENGE_TIMEOUT, DAILY_CD, DIV, DUEL_AIM, DUEL_CHANCE, DUEL_DRAW_AT, DUEL_FIRST_SHOT, DUEL_LONG_AT,
                     DUEL_MAX_AIM, LOSS_CD, NOT_YOURS, RANKS, RR_CHAMBERS, RR_SPINS, START_COINS, STREAK_BONUS_CAP,
-                    TURN_TIMEOUT, TX_CD, TX_CONFIRM, TX_FEE, TX_FREE_DAY, WORK_CD)
+                    TURN_TIMEOUT, TX_CD, TX_CONFIRM, TX_CONFIRM2, TX_FEE, TX_FREE_DAY, WORK_CD)
 from core import Cmd, is_private, kb, nav_row, say
 from ctx import r
 from util import dur, fmt, pct
@@ -83,7 +83,7 @@ def page_eco():
         q("💸 Переводы",
           f"<code>передать 500</code> ответом на сообщение или <code>передать @ник 500</code>.\n"
           f"До {TX_FREE_DAY} 💰 в сутки без комиссии, дальше комиссия {pct(TX_FEE)}% сверх лимита. Одному игроку — раз в {dur(TX_CD)}.\n"
-          f"Свыше {TX_CONFIRM} 💰 нужно подтверждение кнопкой. <code>переводы</code> — история."),
+          f"Свыше {TX_CONFIRM} 💰 нужно подтверждение кнопкой, от {TX_CONFIRM2} 💰 — двойное. Комментарий — со второй строки (до 75 символов, эмодзи = 2). <code>переводы</code> — история."),
         q("🎩 Шляпы",
           "<code>купить шляпу</code> (или /hats) — магазин. 33 шляпы, от 300 до 60 000 💰, листаются страницами.\n"
           "Шляпа показывается в [ ] перед ником в профиле, топе и играх. 🔘 — шляпа у тебя есть, [🎩] — надета.\n"
