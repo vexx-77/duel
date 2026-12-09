@@ -1,4 +1,3 @@
-import events as boost
 from evlog import U, evt
 import random
 from datetime import datetime, timedelta
@@ -129,7 +128,7 @@ def roll(P):
             q[pk] = {"id": ids[pk], "items": [{"k": k, "n": 0, "done": False} for k in keys]}
 
 
-def qp(P, events):
+def qp(P, events, mult=1.0):
     roll(P)
     completed = []
     for pk, pool in POOLS.items():
@@ -153,7 +152,7 @@ def qp(P, events):
                     it["n"] = max(it["n"], val) if ev == "streak" else it["n"] + val
             if it["n"] >= target:
                 it["done"] = True
-                reward = round(reward * boost.mult())
+                reward = round(reward * mult)
                 P["coins"] += reward
                 completed.append((text, reward))
                 evt("quest", u=U(P.get("id")), text=text, reward=reward)

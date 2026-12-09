@@ -122,7 +122,8 @@ def pretty(kind, f):
     if kind == "backup":
         return f"Админ {u} скачал бэкап data: файлов {f['files']}, {f['size']} байт"
     if kind == "event":
-        return f"Событие дня ({'награды ×2,5' if f['kind'] == 'mult' else 'скидка 10%'}) объявлено в чатах: {f['chats']}"
+        what = "награды ×2,5" if f["ek"] == "mult" else f"скидка {f['disc']}%"
+        return f"Событие ({what}) объявлено в чате {f['chat_id']}"
     if kind == "season":
         return f"Вайб: {f['old']} → {f['new']}, рейтинг и пули сброшены до 100"
     if kind == "tourney_open":

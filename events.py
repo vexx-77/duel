@@ -1,4 +1,5 @@
 import asyncio
+import contextvars
 import json
 import logging
 import os
@@ -10,27 +11,67 @@ from config import ADMIN_IDS, DATA_DIR, GLOBAL_DIR, MSK
 from storage import store
 from evlog import evt
 
-BOOST = {"until": 0.0, "kind": "", "mult": 1.0, "disc": 0, "cap": 0}
 ACT = {}
 FILE = os.path.join(GLOBAL_DIR, "event.json")
 LEN = 1800
-FROM_H, TO_H = 8, 20.5
+MULT = 2.5
 EVENTS = [("mult", 60), ("disc", 40)]
+FROM_MIN, TO_MIN, STEP = 8 * 60, 20 * 60, 10  # окно старта по МСК, шаг 10 минут
+STATE = {"day": "", "chats": {}}  # у каждого чата своё событие: STATE["chats"][str(chat_id)]
+DISC = contextvars.ContextVar("disc_pct", default=0.0)
 
 
-def active():
-    return time.time() < BOOST["until"]
+def _ev(cid):
+    e = STATE["chats"].get(str(cid))
+    if e and e.get("started") and not e.get("done") and time.time() < e["end"]:
+        return e
+    return None
 
 
-def mult():
-    return BOOST["mult"] if active() and BOOST["kind"] == "mult" else 1.0
+def mult_chat(cid):
+    e = _ev(cid)
+    return MULT if e and e["kind"] == "mult" else 1.0
+
+
+def _any_active():
+    return any(_ev(k) for k in list(STATE["chats"]))
+
+
+async def _user_gids(uid):
+    from social import user_chats_sync
+    return await asyncio.to_thread(user_chats_sync, uid)
+
+
+async def mult_user(chat, uid):
+    """Множитель наград: в группе — по событию этого чата, в личке — если событие идёт хотя бы в одном чате игрока."""
+    if chat is not None and chat.id < 0:
+        return mult_chat(chat.id)
+    if not _any_active():
+        return 1.0
+    return MULT if any(mult_chat(g) > 1 for g in await _user_gids(uid)) else 1.0
+
+
+async def disc_user(chat, uid):
+    """Скидка на шляпы в процентах: в группе — этого чата, в личке — лучшая из чатов игрока."""
+    if chat is not None and chat.id < 0:
+        e = _ev(chat.id)
+        return e["disc"] if e and e["kind"] == "disc" else 0.0
+    if not _any_active():
+        return 0.0
+    best = 0.0
+    for g in await _user_gids(uid):
+        e = _ev(g)
+        if e and e["kind"] == "disc":
+            best = max(best, e["disc"])
+    return best
 
 
 def discount(price):
-    if not (active() and BOOST["kind"] == "disc"):
+    """Цена со скидкой (процент берётся из контекста обработчика: disc_user → DISC.set)."""
+    pct = DISC.get()
+    if not pct:
         return price
-    off = min(round(price * BOOST["disc"] / 100), BOOST["cap"])
-    return max(1, price - off)
+    return max(1, price - round(price * pct / 100))
 
 
 def touch(cid):
@@ -61,22 +102,22 @@ def save(d):
     os.replace(tmp, FILE)
 
 
-def apply(st):
-    BOOST.update(until=st["end"], kind=st["kind"], mult=2.5, disc=10, cap=200)
+def fpct(x):
+    return f"{x:.2f}".replace(".", ",").rstrip("0").rstrip(",")
 
 
 def hm(ts):
     return datetime.fromtimestamp(ts, MSK).strftime("%H:%M")
 
 
-def text(st):
-    when = f"⏰ До <b>{hm(st['end'])}</b> МСК (30 минут)"
-    if st["kind"] == "mult":
+def text(e):
+    when = f"⏰ До <b>{hm(e['end'])}</b> МСК (30 минут)"
+    if e["kind"] == "mult":
         return ("🔥 <b>ЗОЛОТЫЕ ПОЛ ЧАСА</b>\n━━━━━ ✦ ━━━━━\n<blockquote>"
                 "💰 Награды за <b>работу</b>, <b>бонус</b> и <b>задания</b> — <b>×2,5</b>\n"
                 f"{when}</blockquote>\n<i>Успей сходить на работу, забрать бонус и закрыть задания!</i>")
     return ("🏷 <b>РАСПРОДАЖА ШЛЯП</b>\n━━━━━ ✦ ━━━━━\n<blockquote>"
-            "🎩 Скидка <b>10%</b> на все шляпы (не больше 200 💰)\n"
+            f"🎩 Скидка <b>{fpct(e['disc'])}%</b> на все шляпы\n"
             f"{when}</blockquote>\n<i>Открой меню командой /hats и примерь обновку!</i>")
 
 
@@ -149,43 +190,53 @@ async def sweep():
         await asyncio.sleep(0.15)
 
 
-async def start(st):
+def plan(now):
+    """Своё случайное время старта чата на сегодня: 8:00–20:00 МСК с шагом 10 минут (только будущее)."""
+    mid = datetime.now(MSK).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    slots = [mid + m * 60 for m in range(FROM_MIN, TO_MIN + 1, STEP) if mid + m * 60 > now + 30]
+    if not slots:
+        return {"at": 0, "end": 0, "kind": "mult", "disc": 0, "started": False, "done": True, "mid": 0, "pinned": False}
+    at = random.choice(slots)
+    kind = random.choices([k for k, _ in EVENTS], [w for _, w in EVENTS])[0]
+    return {"at": at, "end": at + LEN, "kind": kind, "disc": random.randint(500, 1500) / 100,
+            "started": False, "done": False, "mid": 0, "pinned": False}
+
+
+async def start(gid, e, pin):
     from ctx import bot
-    apply(st)
-    st["msgs"] = {}
-    st["started"] = True
-    save(st)
-    for gid, pin in await chats():
+    e["started"] = True  # сначала помечаем, чтобы перезапуск не отправил событие дважды
+    save(STATE)
+    try:
+        s = await bot.send_message(gid, text(e))
+    except Exception as ex:
+        logging.error("Событие: не отправил в %s: %s", gid, ex)
+        e["done"] = True
+        return save(STATE)
+    e["mid"] = s.message_id
+    if pin:
         try:
-            s = await bot.send_message(gid, text(st))
-        except Exception:
-            continue
-        st["msgs"][str(gid)] = [s.message_id, False]
-        if pin:
-            try:
-                await bot.pin_chat_message(gid, s.message_id, disable_notification=False)
-                st["msgs"][str(gid)][1] = True
-            except Exception as e:
-                logging.error("Событие: не закрепил в %s: %s", gid, e)
-        save(st)
-    st["started"] = True
-    save(st)
-    evt("event", kind=st["kind"], chats=len(st["msgs"]))
+            await bot.pin_chat_message(gid, s.message_id, disable_notification=False)
+            e["pinned"] = True
+        except Exception as ex:
+            logging.error("Событие: не закрепил в %s: %s", gid, ex)
+    save(STATE)
+    evt("event", ek=e["kind"], chat_id=gid, disc=e["disc"])
 
 
-async def stop(st):
+async def stop(gid, e):
     from ctx import bot
-    for gid, (mid, pinned) in st.get("msgs", {}).items():
-        if pinned:
-            await unpin(int(gid), mid)
+    if e.get("pinned") and e.get("mid"):
+        await unpin(gid, e["mid"])
+    if e.get("mid"):
         with suppress(Exception):
-            await bot.send_message(int(gid), "⌛ Событие закончилось. Следующее — в случайное время завтра.",
-                                   reply_to_message_id=mid)
-    st["done"] = True
-    save(st)
+            await bot.send_message(gid, "⌛ Событие закончилось. Следующее — в случайное время завтра.",
+                                   reply_to_message_id=e["mid"])
+    e["done"] = True
+    save(STATE)
 
 
 async def loop():
+    global STATE
     last_sweep = 0.0
     while True:
         try:
@@ -193,24 +244,33 @@ async def loop():
                 last_sweep = time.time()
                 await sweep()
             st, now = load(), time.time()
+            if not isinstance(st.get("chats"), dict):  # старый формат (одно событие на всех)
+                st = {"day": st.get("day", ""), "chats": {}}
             today = datetime.now(MSK).strftime("%Y%m%d")
             if st.get("day") != today:
-                if st.get("started") and not st.get("done"):
-                    await stop(st)
-                d = datetime.now(MSK).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
-                at = d + random.uniform(FROM_H, TO_H) * 3600
-                if at < now:
-                    at = now + random.uniform(60, 600) if datetime.now(MSK).hour < 20 else 0
-                kind = random.choices([k for k, _ in EVENTS], [w for _, w in EVENTS])[0]
-                st = {"day": today, "at": at, "end": at + LEN, "kind": kind, "started": False, "done": not at}
+                STATE = st
+                for k, e in list(st["chats"].items()):
+                    if e.get("started") and not e.get("done"):
+                        await stop(int(k), e)
+                st = {"day": today, "chats": {}}
                 save(st)
-            if st.get("started") and not st.get("done"):
-                if now < st["end"]:
-                    apply(st)
-                else:
-                    await stop(st)
-            elif not st.get("started") and not st.get("done") and now >= st["at"]:
-                await start(st)
+            STATE = st
+            elig = dict(await chats())
+            for gid in elig:
+                if str(gid) not in st["chats"]:
+                    st["chats"][str(gid)] = plan(now)
+                    save(st)
+            for k, e in list(st["chats"].items()):
+                gid = int(k)
+                if e.get("started") and not e.get("done"):
+                    if now >= e["end"]:
+                        await stop(gid, e)
+                elif not e.get("started") and not e.get("done") and now >= e["at"]:
+                    if gid in elig:
+                        await start(gid, e, elig[gid])
+                    else:
+                        e["done"] = True
+                        save(st)
         except asyncio.CancelledError:
             raise
         except Exception:

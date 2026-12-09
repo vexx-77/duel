@@ -5,7 +5,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton as Btn, Message
 from contextlib import suppress
 import ctx
 from config import DIV, SLOT_PRICE
-from events import discount
+from events import DISC, disc_user, discount
 from util import clean_name, esc, fmt, hat_tag, is_junk_id, season_name, season_now
 from storage import store
 from core import Cmd, close_btn, ensure, nav_row, err, is_private, kb, say
@@ -106,6 +106,7 @@ async def hat_cmd(m: Message, args: list):
     uid = m.from_user.id
     if is_junk_id(uid):
         return
+    DISC.set(await disc_user(m.chat, uid))
     row = await store.read(("u", uid))
     e = find(args[0]) if args else None
     text, mk = (view_text(row, e), view_kb(row, e, is_private(m.chat))) if e else (menu_text(row), menu_kb(row, 0, is_private(m.chat)))
@@ -118,6 +119,7 @@ async def hat_cb(c: CallbackQuery):
     uid = c.from_user.id
     if uid != int(owner):
         return await c.answer("Это не твоя кнопка", show_alert=True)
+    DISC.set(await disc_user(c.message.chat, uid))
     note = None
     async with store.tx(("u", uid)) as t:
         P = t.r(("u", uid))
@@ -176,6 +178,7 @@ async def hat_gift(m: Message, args: list):
     hat = find(rest[0]) if rest else None
     if not tid or not hat or hat not in PRICE:
         return await err(m, "формат: <code>подарить шляпу 👑</code> ответом на сообщение игрока или с @ником.")
+    DISC.set(await disc_user(m.chat, m.from_user.id))
     if tid == m.from_user.id or is_junk_id(tid):
         return await err(m, "так подарить нельзя.")
     price = discount(PRICE[hat])

@@ -11,6 +11,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton as Btn, Message, R
 from contextlib import suppress
 from dataclasses import dataclass, field
 import ctx
+import events
 from config import BOT_NAME, CANCEL_TTL, CHALLENGE_TIMEOUT, DICE_ANIM, DICE_FAIR, DICE_TIMEOUT, DIV, DUEL_AIM, DUEL_CHANCE, DUEL_DRAW_AT, DUEL_FIRST_SHOT, DUEL_LONG_AT, DUEL_MAX_AIM, DUEL_MISS, ELO_K, ELO_SCALE, FLEE_CONFIRM, GAMES, LOSS_CD, LOSS_RATIO, REFUSE_CD, NOT_YOURS, PENDING_TTL, PERSONAL_HISTORY_MAX, RESULT_TTL, RR_CHAMBERS, RR_SPINS, STAT_COLS, STREAK_BONUS_CAP, TURN_TIMEOUT, WATCH_EVERY
 from util import clean_name, clean_note, day_hit, day_step, dur, esc, fmt, give_ach, left
 from storage import store
@@ -532,7 +533,8 @@ async def finish(g: Game, w, l, why):
             if g.stake >= 100:
                 evw.append(("bet100", None, 1))
                 evl.append(("bet100", None, 1))
-        quest_done = [(w, *c) for c in qp(Wg, evw)] + [(l, *c) for c in qp(Lg, evl)]
+        qm = events.mult_chat(g.chat)
+        quest_done = [(w, *c) for c in qp(Wg, evw, qm)] + [(l, *c) for c in qp(Lg, evl, qm)]
         entry = {"id": secrets.token_hex(6), "t": time.time(), "k": g.kind, "c": g.chat, "w": w,
                  "a": g.a, "b": g.b, "s": g.stake,
                  "p": [[w, gain_c, gain_g, g.stake + bonus], [l, -loss_c, -loss_g, -g.stake]]}

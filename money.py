@@ -21,7 +21,8 @@ from ctx import bot, r
 @r.message(Cmd("бонус", "bonus", "daily", "ежедневка"))
 async def daily(m: Message, args: list):
     uid = m.from_user.id
-    amt = round(random.randint(250, 500) * events.mult())
+    mu = await events.mult_user(m.chat, uid)
+    amt = round(random.randint(250, 500) * mu)
     done = []
     async with store.tx(("u", uid)) as t:
         wait = DAILY_CD - (time.time() - t.r(("u", uid))["last_daily"])
@@ -29,7 +30,7 @@ async def daily(m: Message, args: list):
             p = t.w(("u", uid))
             p["coins"] += amt
             p["last_daily"] = time.time()
-            done = qp(p, [("bonus", None, 1)])
+            done = qp(p, [("bonus", None, 1)], mu)
     if wait > 0:
         return await err(m, f"до следующего бонуса — {left(wait)}.")
     evt("bonus", u=U(m.from_user), chat=C(m.chat), amt=amt)
@@ -257,6 +258,7 @@ async def work(m: Message, args: list):
     uid = m.from_user.id
     job, lo, hi = random.choice(JOBS)
     amt = random.randint(lo, hi)
+    mu = await events.mult_user(m.chat, uid)
     mult = 1.0
     done = []
     async with store.tx(("u", uid)) as t:
@@ -265,11 +267,11 @@ async def work(m: Message, args: list):
         if wait <= 0:
             if last:
                 mult = work_mult(time.time() - last)
-            amt = round(amt * mult * events.mult())
+            amt = round(amt * mult * mu)
             p = t.w(("u", uid))
             p["coins"] += amt
             p["last_work"] = time.time()
-            done = qp(p, [("work", None, 1)])
+            done = qp(p, [("work", None, 1)], mu)
     if wait > 0:
         return await err(m, f"до следующей работы — {left(wait)}.")
     evt("work", u=U(m.from_user), chat=C(m.chat), amt=amt, mult=mult, job=job)
