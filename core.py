@@ -377,6 +377,9 @@ class Gate(BaseMiddleware):
         msg = event.message if isinstance(event, CallbackQuery) else event
         if not msg or msg.chat.type == "channel":
             return
+        if not isinstance(event, CallbackQuery) and getattr(event, "pinned_message", None):
+            bg(events.on_pinned(event))  # служебное «закрепил» приходит от самого бота — ниже оно отсеялось бы
+            return
         u = event.from_user
         if not u or u.is_bot or is_junk_id(u.id) or getattr(msg, "sender_chat", None):
             return

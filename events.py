@@ -139,6 +139,11 @@ MARKS = ("ЗОЛОТЫЕ ПОЛ ЧАСА", "ЗОЛОТЫЕ ПОЛЧАСА", "Р�
 ALERTED = set()
 
 
+def _gone(e):
+    s = str(e).lower()
+    return any(k in s for k in ("not found", "message_id_invalid", "not modified", "message to unpin", "message to delete"))
+
+
 async def unpin(gid, mid):
     """Открепить сообщение; при неудаче пробует снять последний закреп и сообщает админу бота причину."""
     from ctx import bot
@@ -148,6 +153,8 @@ async def unpin(gid, mid):
         return True
     except Exception as e:
         err = e
+        if _gone(e):
+            return True  # сообщения уже нет или оно уже откреплено — делать нечего
     try:  # запасной путь: снять последний закреп без id (он и есть наше событие)
         pm = (await bot.get_chat(gid)).pinned_message
         if pm and pm.message_id == mid:
@@ -195,11 +202,38 @@ def plan(now):
     mid = datetime.now(MSK).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
     slots = [mid + m * 60 for m in range(FROM_MIN, TO_MIN + 1, STEP) if mid + m * 60 > now + 30]
     if not slots:
-        return {"at": 0, "end": 0, "kind": "mult", "disc": 0, "started": False, "done": True, "mid": 0, "pinned": False}
+        return {"at": 0, "end": 0, "kind": "mult", "disc": 0, "started": False, "done": True, "mid": 0, "pinned": False, "svc": 0}
     at = random.choice(slots)
     kind = random.choices([k for k, _ in EVENTS], [w for _, w in EVENTS])[0]
     return {"at": at, "end": at + LEN, "kind": kind, "disc": random.randint(5, 15),
-            "started": False, "done": False, "mid": 0, "pinned": False}
+            "started": False, "done": False, "mid": 0, "pinned": False, "svc": 0}
+
+
+SVC_TTL = 15 * 60  # через сколько удалить служебное «бот закрепил сообщение»
+
+
+async def on_pinned(m):
+    """Служебное сообщение о закреплении нашего события: запоминаем и удаляем через 15 минут."""
+    pm = m.pinned_message
+    e = STATE["chats"].get(str(m.chat.id))
+    if not e or not pm or pm.message_id != e.get("mid") or e.get("svc"):
+        return
+    e["svc"], e["svc_at"] = m.message_id, time.time() + SVC_TTL
+    save(STATE)
+
+
+async def clean_service(now, force=False):
+    """Удалить служебные сообщения о закреплении, у которых вышел срок (или все, если force). Уже удалённые — не ошибка."""
+    from ctx import bot
+    for k, e in list(STATE["chats"].items()):
+        if e.get("svc") and (force or now >= e.get("svc_at", 0)):
+            try:
+                await bot.delete_message(int(k), e["svc"])
+            except Exception as ex:
+                if not _gone(ex):
+                    logging.warning("Событие: не удалил служебное сообщение в %s: %s", k, ex)
+            e["svc"] = 0
+            save(STATE)
 
 
 async def start(gid, e, pin):
@@ -230,7 +264,7 @@ async def stop(gid, e):
     if e.get("mid"):
         with suppress(Exception):
             await bot.send_message(gid, "⌛ Событие закончилось. Следующее — в случайное время завтра.",
-                                   reply_to_message_id=e["mid"])
+                                   reply_to_message_id=e["mid"], allow_sending_without_reply=True)
     e["done"] = True
     save(STATE)
 
@@ -252,9 +286,11 @@ async def loop():
                 for k, e in list(st["chats"].items()):
                     if e.get("started") and not e.get("done"):
                         await stop(int(k), e)
+                await clean_service(now, force=True)
                 st = {"day": today, "chats": {}}
                 save(st)
             STATE = st
+            await clean_service(now)
             elig = dict(await chats())
             for gid in elig:
                 if str(gid) not in st["chats"]:
