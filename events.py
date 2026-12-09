@@ -198,7 +198,7 @@ def plan(now):
         return {"at": 0, "end": 0, "kind": "mult", "disc": 0, "started": False, "done": True, "mid": 0, "pinned": False}
     at = random.choice(slots)
     kind = random.choices([k for k, _ in EVENTS], [w for _, w in EVENTS])[0]
-    return {"at": at, "end": at + LEN, "kind": kind, "disc": random.randint(500, 1500) / 100,
+    return {"at": at, "end": at + LEN, "kind": kind, "disc": random.randint(5, 15),
             "started": False, "done": False, "mid": 0, "pinned": False}
 
 
