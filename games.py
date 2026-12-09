@@ -841,6 +841,7 @@ async def make_game(chat_id, thread, user, kind, tid, tname, stake, cmd_msg, not
 
 
 PENDING: dict[str, dict] = {}
+OFFERS: dict[str, dict] = {}
 REFUSED: dict[tuple, float] = {}
 
 
@@ -916,11 +917,22 @@ async def challenge(m: Message, args: list, kind: str, forced=None):
     if tid == u.id:
         return await err(m, "сам с собой не получится.")
     if tid and (w := REFUSE_CD - (time.time() - REFUSED.get((u.id, tid), 0))) > 0:
-        return await err(m, f"вызов для {mention(tid, tname)} недавно был отклонён — повторить можно через {left(w)}.")
+        bg(_del(m.chat.id, m.message_id, 0))  # команду сразу убираем, а отказавшегося не отмечаем
+        return await err(m, f"этому игроку ({esc(tname)}) недавно отказали — повторить можно через {left(w)}.")
     if tid:
         gb, cb = await ban_of(tid, m.chat.id)
         if gb or cb:
             return await err(m, "этого игрока вызвать нельзя.\n" + "\n".join(ban_plate(gb, cb)))
+    if tid and stake and (tc := (await store.read(("u", tid)))["coins"]) < stake:
+        if tc <= 0:
+            return await err(m, f"у {esc(tname)} сейчас нет пуль.")
+        for k in [k for k, v in OFFERS.items() if v["exp"] < time.time()]:
+            OFFERS.pop(k, None)
+        token = secrets.token_urlsafe(6)
+        OFFERS[token] = {"uid": u.id, "chat": m.chat.id, "thread": th(m), "kind": kind, "tid": tid, "tname": tname,
+                         "stake": tc, "note": note, "cmd": m.message_id, "exp": time.time() + PENDING_TTL}
+        return await err(m, f"у {esc(tname)} только {fmt(tc)} 💰 — меньше твоей ставки. Предложить на эту сумму?",
+                         markup=kb([Btn(text=f"🎯 Предложить {fmt(tc)} 💰", callback_data=f"of:{token}")]))
     res = await make_game(m.chat.id, th(m), u, kind, tid, tname, stake, m.message_id, note)
     if res == BUSY_MARK:
         return await busy_prompt(m, kind, tid, tname, stake, note)
@@ -946,6 +958,30 @@ async def dice_cmd(m: Message, args: list):
 @r.message(Cmd("кнб", "камень-ножницы-бумага", "камень", "rps", args=True, note=True))
 async def rps_cmd(m: Message, args: list):
     await challenge(m, args, "rps")
+
+
+@r.callback_query(F.data.startswith("of:"))
+async def offer_cb(c: CallbackQuery):
+    """Соперник беднее ставки: вызов на его максимум по кнопке."""
+    token = c.data.split(":", 1)[1]
+    p = OFFERS.get(token)
+    if not p or p["exp"] < time.time():
+        OFFERS.pop(token, None)
+        return await c.answer("Предложение устарело, отправь команду ещё раз", show_alert=True)
+    if c.from_user.id != p["uid"]:
+        return await c.answer(NOT_YOURS, show_alert=True)
+    OFFERS.pop(token, None)
+    res = await make_game(p["chat"], p["thread"], c.from_user, p["kind"], p["tid"], p["tname"], p["stake"],
+                          p["cmd"], p["note"])
+    if res == BUSY_MARK:
+        OFFERS[token] = p
+        return await c.answer("Ты сейчас в игре — доиграй её или отправь команду ещё раз", show_alert=True)
+    if res:
+        return await c.answer("Не получилось: " + re.sub(r"<[^>]+>", "", res), show_alert=True)
+    unschedule(c.message.chat.id, c.message.message_id)
+    with suppress(Exception):
+        await c.message.delete()
+    await c.answer("Вызов отправлен")
 
 
 @r.callback_query(F.data.startswith("n:"))
