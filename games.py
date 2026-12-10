@@ -924,13 +924,15 @@ async def challenge(m: Message, args: list, kind: str, forced=None):
         if gb or cb:
             return await err(m, "этого игрока вызвать нельзя.\n" + "\n".join(ban_plate(gb, cb)))
     if tid and stake and (tc := (await store.read(("u", tid)))["coins"]) < stake:
-        if tc <= 0:
-            return await err(m, f"у {esc(tname)} сейчас нет пуль.")
+        tc = max(0, int(tc))
         for k in [k for k, v in OFFERS.items() if v["exp"] < time.time()]:
             OFFERS.pop(k, None)
         token = secrets.token_urlsafe(6)
         OFFERS[token] = {"uid": u.id, "chat": m.chat.id, "thread": th(m), "kind": kind, "tid": tid, "tname": tname,
                          "stake": tc, "note": note, "cmd": m.message_id, "exp": time.time() + PENDING_TTL}
+        if tc <= 0:
+            return await err(m, f"баланс {esc(tname)} пуст — на пули не сыграть. Предложить игру на рейтинг, без ставки?",
+                             markup=kb([Btn(text="🎯 Предложить на рейтинг", callback_data=f"of:{token}")]))
         return await err(m, f"у {esc(tname)} только {fmt(tc)} 💰 — меньше твоей ставки. Предложить на эту сумму?",
                          markup=kb([Btn(text=f"🎯 Предложить {fmt(tc)} 💰", callback_data=f"of:{token}")]))
     res = await make_game(m.chat.id, th(m), u, kind, tid, tname, stake, m.message_id, note)

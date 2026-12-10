@@ -23,6 +23,7 @@ from units import Units
 import hats  # noqa: F401
 import tourney  # noqa: F401
 import dday  # noqa: F401
+import integrity
 import backup  # noqa: F401
 import bans  # noqa: F401
 import guide  # noqa: F401
@@ -155,6 +156,7 @@ async def main():
         bg(events.loop())
         bg(tourney.loop())
         bg(dday.loop())
+        bg(integrity.loop())
         print("Бот запущен. Ctrl+C — остановить.")
         await dp.start_polling(real, allowed_updates=dp.resolve_used_update_types())
     finally:
