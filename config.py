@@ -50,7 +50,6 @@ CANCEL_TTL = cap(15)
 RESULT_TTL = DEL_TIME
 CHALLENGE_TIMEOUT = 300
 TURN_TIMEOUT = 180
-LOSS_CD = 10
 DICE_ANIM = 4
 DAILY_CD = 24 * 3600
 WORK_CD = 10800
@@ -125,6 +124,7 @@ GAMES = {
     "dice": ("🎲", "КУБИК", "Кубик"),
     "rps": ("✊", "КАМЕНЬ-НОЖНИЦЫ-БУМАГА", "Камень-ножницы-бумага"),
 }
+NF_KINDS = ("gold", "sale", "tour")  # уведомления: золотые пол часа, распродажа шляп, турнир
 STAT_KEYS = ("duel_w", "duel_l", "rr_w", "rr_l", "dice_w", "dice_l", "rps_w", "rps_l", "won", "lost")
 STAT_COLS = {"duel": ("duel_w", "duel_l"), "rr": ("rr_w", "rr_l"), "dice": ("dice_w", "dice_l"),
             "rps": ("rps_w", "rps_l")}

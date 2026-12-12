@@ -12,7 +12,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 import ctx
 import events
-from config import BOT_NAME, CANCEL_TTL, CHALLENGE_TIMEOUT, DICE_ANIM, DICE_FAIR, DICE_TIMEOUT, DIV, DUEL_AIM, DUEL_CHANCE, DUEL_DRAW_AT, DUEL_FIRST_SHOT, DUEL_LONG_AT, DUEL_MAX_AIM, DUEL_MISS, ELO_K, ELO_SCALE, FLEE_CONFIRM, GAMES, LOSS_CD, LOSS_RATIO, REFUSE_CD, NOT_YOURS, PENDING_TTL, PERSONAL_HISTORY_MAX, RESULT_TTL, RR_CHAMBERS, RR_SPINS, STAT_COLS, STREAK_BONUS_CAP, TURN_TIMEOUT, WATCH_EVERY
+from config import BOT_NAME, CANCEL_TTL, CHALLENGE_TIMEOUT, DICE_ANIM, DICE_FAIR, DICE_TIMEOUT, DIV, DUEL_AIM, DUEL_CHANCE, DUEL_DRAW_AT, DUEL_FIRST_SHOT, DUEL_LONG_AT, DUEL_MAX_AIM, DUEL_MISS, ELO_K, ELO_SCALE, FLEE_CONFIRM, GAMES, LOSS_RATIO, REFUSE_CD, NOT_YOURS, PENDING_TTL, PERSONAL_HISTORY_MAX, RESULT_TTL, RR_CHAMBERS, RR_SPINS, STAT_COLS, STREAK_BONUS_CAP, TURN_TIMEOUT, WATCH_EVERY
 from util import clean_name, clean_note, day_hit, day_step, dur, esc, fmt, give_ach, left
 from storage import store
 from core import NOTE_OK, Cmd, _del, split_cmd, ban_of, ban_plate, bg, ensure, err, is_private, kb, me, mention, parse_amount, say, schedule, th, track, unschedule
@@ -91,7 +91,6 @@ OFFER_AT = 240
 
 GAMES_LIVE: dict[int, Game] = {}
 BUSY: dict[int, int] = {}
-LAST_LOSS: dict[int, float] = {}
 SEQ = itertools.count(1)
 
 
@@ -488,7 +487,6 @@ async def finish(g: Game, w, l, why):
     g.ver += 1
     g.log.append(why)
     fire(g, w)
-    LAST_LOSS[l] = time.time()
     wcol, lcol = STAT_COLS[g.kind]
     pot = g.stake * 2
     keys = [("u", w), ("u", l), ("gu", g.chat, w), ("gu", g.chat, l), ("g", g.chat)]
@@ -547,7 +545,7 @@ async def finish(g: Game, w, l, why):
     g.result = ordered(g, {
         w: [f"{col(g, w)} 🏆 <b>Победа:</b> {rm(g, w)}", f"     {delta_text(gain_c, gain_g, '+')}{money}"],
         l: [f"{col(g, l)} 💀 <b>Поражение:</b> {rm(g, l)}",
-            f"     {delta_text(loss_c, loss_g, '−')} · отдых {LOSS_CD} сек"]})
+            f"     {delta_text(loss_c, loss_g, '−')}"]})
     if bonus:
         g.result.append(f"🔥 Серия из {st} побед · +{fmt(bonus)} 💰")
     if ach_txt:
@@ -632,10 +630,6 @@ async def watcher():
             except Exception:
                 pass
             await asyncio.sleep(0.3)
-
-
-def loss_wait(uid):
-    return LOSS_CD - (time.time() - LAST_LOSS.get(uid, 0))
 
 
 async def dice_flow(g: Game):
@@ -887,8 +881,6 @@ async def challenge(m: Message, args: list, kind: str, forced=None):
         if res:
             return await err(m, res)
         return
-    if u.id not in BUSY and (w := loss_wait(u.id)) > 0:
-        return await err(m, f"после поражения короткая пауза — ещё {int(w) + 1} сек.")
     tid = tname = None
     rep = m.reply_to_message
     if rep and rep.from_user and not rep.from_user.is_bot and not rep.forum_topic_created:

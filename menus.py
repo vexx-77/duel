@@ -8,7 +8,7 @@ from contextlib import suppress
 from datetime import datetime
 import ctx
 from evlog import C, U, evt
-from config import ADMIN_IDS, ANON, TX_CD, TX_CONFIRM, TX_CONFIRM2, TX_FEE, TX_FREE_DAY, DICE_FAIR, DIV, DUEL_AIM, DUEL_CHANCE, DUEL_FIRST_SHOT, DUEL_MAX_AIM, GAMES, INPUT_TTL, LOSS_CD, MSK, NOT_YOURS, PAGE_SIZE, RR_CHAMBERS, RR_SPINS, STREAK_BONUS_CAP, TURN_TIMEOUT
+from config import ADMIN_IDS, ANON, TX_CD, TX_CONFIRM, TX_CONFIRM2, TX_FEE, TX_FREE_DAY, DICE_FAIR, DIV, DUEL_AIM, DUEL_CHANCE, DUEL_FIRST_SHOT, DUEL_MAX_AIM, GAMES, INPUT_TTL, MSK, NOT_YOURS, PAGE_SIZE, RR_CHAMBERS, RR_SPINS, STREAK_BONUS_CAP, TURN_TIMEOUT
 from util import dur, fmt, pct, fmt_dt, signed
 from storage import store
 from core import Cmd, close_btn, err, is_private, kb, public_name, say
@@ -36,6 +36,7 @@ def settings_kb(row, owner, back=False):
                    callback_data=f"s:anon:{owner}{sfx}")],
               [Btn(text=("💸 Комиссия: на получателе" if row["fee_recv"] else "💸 Комиссия: на мне"),
                    callback_data=f"s:fee:{owner}{sfx}")],
+              [Btn(text="🔔 Уведомления о событиях", callback_data=f"nf:{owner}:{int(back)}:l:0")],
               [Btn(text="‹ Назад", callback_data=f"h:pm:{owner}")] if back else [close_btn(owner)])
 
 
@@ -326,7 +327,7 @@ HELP = {
 <blockquote>Пули (валюта) общие для всех чатов. Рейтинг свой в каждом чате, общий виден в личке.
 Победитель забирает банк и ⭐, проигравший теряет меньше.
 Каждые 3 победы подряд — бонус до {STREAK_BONUS_CAP} 💰.
-Нет хода за <b>{dur(TURN_TIMEOUT)}</b> — поражение. После поражения <b>{LOSS_CD} сек</b> нельзя предлагать игры.
+Нет хода за <b>{dur(TURN_TIMEOUT)}</b> — поражение.
 Удалили сообщение с игрой — ничья.
 🌀 Раз в месяц, 1-го числа в 00:00 МСК, наступает «вайб»: рейтинг и пули у всех сбрасываются до 100, топ-3 каждого чата получает медаль.</blockquote>
 <i>Суммы: 500, 2к, всё (если у соперника меньше — предложу его максимум). Топ — по чату (в личке выбираешь чат), история — в группе по чату.</i>""",

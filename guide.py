@@ -4,7 +4,7 @@ from aiogram import F
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import CallbackQuery, InlineKeyboardButton as Btn, Message
 from config import (CHALLENGE_TIMEOUT, DAILY_CD, DIV, DUEL_AIM, DUEL_CHANCE, DUEL_DRAW_AT, DUEL_FIRST_SHOT, DUEL_LONG_AT,
-                    DUEL_MAX_AIM, LOSS_CD, NOT_YOURS, RANKS, RR_CHAMBERS, RR_SPINS, START_COINS, STREAK_BONUS_CAP,
+                    DUEL_MAX_AIM, NOT_YOURS, RANKS, RR_CHAMBERS, RR_SPINS, START_COINS, STREAK_BONUS_CAP,
                     TURN_TIMEOUT, TX_CD, TX_CONFIRM, TX_CONFIRM2, TX_FEE, TX_FREE_DAY, WORK_CD)
 from core import Cmd, is_private, kb, nav_row, say
 from ctx import r
@@ -57,7 +57,7 @@ def page_games():
           "🏳 Сдаться: нажми кнопку дважды за 5 секунд."),
         q("⏱ Время и штрафы",
           f"На ход даётся <b>{dur(TURN_TIMEOUT)}</b>, за 1 минуту и 15 секунд бот напомнит. Не успел — техническое поражение.\n"
-          f"После поражения <b>{LOSS_CD} сек</b> нельзя предлагать игры (отдых). Если отказаться от вызова, "
+          "Если отказаться от вызова, "
           "тому же игроку вызов можно повторить только через минуту.\n"
           "Удалили сообщение с игрой — ничья, ставки возвращаются."),
     ])

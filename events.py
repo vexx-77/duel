@@ -241,7 +241,10 @@ async def start(gid, e, pin):
     e["started"] = True  # сначала помечаем, чтобы перезапуск не отправил событие дважды
     save(STATE)
     try:
-        s = await bot.send_message(gid, text(e))
+        import notify
+        kd = "gold" if e["kind"] == "mult" else "sale"
+        head, chunks = notify.split(notify.subs(gid, kd))
+        s = await bot.send_message(gid, text(e) + notify.tags(head))
     except Exception as ex:
         logging.error("Событие: не отправил в %s: %s", gid, ex)
         e["done"] = True
@@ -254,6 +257,7 @@ async def start(gid, e, pin):
         except Exception as ex:
             logging.error("Событие: не закрепил в %s: %s", gid, ex)
     save(STATE)
+    await notify.replies(gid, s.message_id, chunks)
     evt("event", ek=e["kind"], chat_id=gid, disc=e["disc"])
 
 

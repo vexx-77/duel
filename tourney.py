@@ -149,6 +149,8 @@ async def open_reg(gid, pin, wk):
             st["pinned"] = True
     TS[gid] = st
     save()
+    import notify
+    await notify.replies(gid, s.message_id, notify.split(notify.subs(gid, "tour"), head=False)[1])
     evt("tourney_open", chat={"id": gid, "title": "", "type": "group"})
 
 

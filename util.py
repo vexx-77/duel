@@ -8,7 +8,7 @@ import time
 import unicodedata
 from contextlib import suppress
 from datetime import datetime, timedelta
-from config import BAD_IDS, DATA_DIR, GLOBAL_DIR, GROUPS_DIR, MSK, NAME_MAX, RANKS, START_COINS, START_RATING, STAT_KEYS, USERS_DIR, WORK_CURVE
+from config import BAD_IDS, DATA_DIR, GLOBAL_DIR, GROUPS_DIR, MSK, NAME_MAX, NF_KINDS, RANKS, START_COINS, START_RATING, STAT_KEYS, USERS_DIR, WORK_CURVE
 
 
 _KEEP = {"️", "︎", "⃣", "‍"}
@@ -232,7 +232,7 @@ def default(kind, ids):
     if kind == "u":
         return {"v": 2, "id": ids[0], "name": "?", "uname": "", "unames": [], "coins": START_COINS,
                 "rating": START_RATING, "streak": 0, "best_streak": 0, "last_daily": 0.0, "last_work": 0.0,
-                "hide_link": False, "anon": False, "frozen": 0, "fee_recv": False, "hat": "", "hats": [], "medal": None, "slot": "", "dstreak": {}, "ach": [], "q": {}, "x_day": "", "x_sum": 0, "x_to": {}, "xh": [], "ban": {}, "stats": new_stats(), "history": [],
+                "hide_link": False, "anon": False, "frozen": 0, "fee_recv": False, "hat": "", "hats": [], "medal": None, "slot": "", "dstreak": {}, "ach": [], "q": {}, "x_day": "", "x_sum": 0, "x_to": {}, "xh": [], "nf": {}, "ban": {}, "stats": new_stats(), "history": [],
                 "created": now}
     if kind == "gu":
         return {"v": 2, "gid": ids[0], "id": ids[1], "rating": START_RATING, "streak": 0, "best_streak": 0,
@@ -284,6 +284,10 @@ def normalize(kind, data, ids):
         elif k == "x_to":
             if isinstance(v, dict):
                 base[k] = {str(a): float(b) for a, b in v.items() if isinstance(b, (int, float))}
+        elif k == "nf":
+            if isinstance(v, dict):
+                base[k] = {str(g): [x for x in NF_KINDS if x in ks] for g, ks in v.items()
+                           if isinstance(ks, list) and any(x in ks for x in NF_KINDS)}
         elif k in ("hats", "ach"):
             if isinstance(v, list):
                 base[k] = [str(x) for x in v if x]

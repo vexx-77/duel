@@ -67,6 +67,8 @@ class Store:
         self.grp = {}
         self.grp_ready = set()
         self.grp_build = {}
+        self.nfidx = {}  # (gid, вид) -> {uid}: кто хочет уведомление
+        self.nfu = {}
 
     def lock(self, key):
         lk = self.locks.get(key)
@@ -118,6 +120,13 @@ class Store:
                               "eco": bool(obj["last_daily"] or obj["last_work"])}
             for un in names:
                 self.uidx[un] = uid
+            for k in self.nfu.pop(uid, ()):
+                self.nfidx.get(k, set()).discard(uid)
+            new = {(int(g), x) for g, ks in obj.get("nf", {}).items() for x in ks}
+            for k in new:
+                self.nfidx.setdefault(k, set()).add(uid)
+            if new:
+                self.nfu[uid] = new
         elif key[0] == "gu":
             gr = self.grp.get(key[1])
             if gr is not None:
