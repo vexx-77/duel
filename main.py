@@ -24,6 +24,7 @@ import hats  # noqa: F401
 import tourney  # noqa: F401
 import dday  # noqa: F401
 import integrity
+import announce  # noqa: F401
 import nfmenu  # noqa: F401
 import backup  # noqa: F401
 import bans  # noqa: F401
